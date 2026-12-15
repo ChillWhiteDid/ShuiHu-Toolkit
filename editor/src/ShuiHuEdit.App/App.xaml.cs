@@ -18,7 +18,7 @@ namespace ShuiHuEdit.App
         public static AppSettings Settings { get; private set; }
 
         /// <summary>应用版本（展示用，不是产品发版号）。</summary>
-        public const string AppVersion = "2.1.0";
+        public const string AppVersion = "1.0";
 
         protected override void OnStartup(StartupEventArgs e)
         {
