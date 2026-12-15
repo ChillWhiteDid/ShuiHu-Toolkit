@@ -213,6 +213,11 @@ if ($BuildOutputs) {
         $files = Get-GitFileList -GitArgs @('ls-files')
         $allow = Get-ImageAllowlist
     }
+    if ($files.Count -eq 0) {
+        Write-Host ''
+        Write-Host ('PRIVACY: PASS（暂存区，0 个文件）') -ForegroundColor Green
+        exit 0
+    }
     $allowSeen = @{}
 
     foreach ($rel in $files) {
@@ -243,9 +248,11 @@ if ($BuildOutputs) {
             }
         }
     }
-    foreach ($k in $allow.Keys) {
-        if (-not $allowSeen.ContainsKey($k)) {
-            Write-Host ('WARN  allowlist 中的图片当前未扫描到（已删除或未暂存）: ' + $k)
+    if (-not $isStaged) {
+        foreach ($k in $allow.Keys) {
+            if (-not $allowSeen.ContainsKey($k)) {
+                Write-Host ('WARN  allowlist 中的图片已不在跟踪范围（请确认已删除后同步 allowlist）: ' + $k)
+            }
         }
     }
 }
