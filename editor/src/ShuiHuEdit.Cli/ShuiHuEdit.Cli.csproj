@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    命令行：排障 / 批量操作入口。
+    - 保留历史命令表面（-list / -set / -goods-set 等），便于排查与自动化；
+    - 提供 script 模式使「同一操作序列」可复现。
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>ShuiHuEdit.Cli</RootNamespace>
+    <AssemblyName>ShuiHuEdit.Cli</AssemblyName>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <!-- 控制台程序：输出走 UTF-8，避免中文在 GBK 控制台变问号。 -->
+    <DefineConstants>$(DefineConstants);CLI</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ShuiHuEdit.Core\ShuiHuEdit.Core.csproj" />
+  </ItemGroup>
+
+</Project>

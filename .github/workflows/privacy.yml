@@ -1,0 +1,22 @@
+name: privacy
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  privacy:
+    name: privacy scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Scan tracked files for personal paths, secrets and unapproved images
+        shell: pwsh
+        run: ./tools/check-privacy.ps1

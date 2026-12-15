@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    单元测试 + 基线用例。
+    形态说明（决策 D-T1，见 doc\editor\开发说明.md）：用**控制台自检程序**而不是 xunit/NUnit。
+    理由：C5「尽量少依赖」+ 本机只有 dotnet CLI（没有 VS/Test Explorer）；
+    自检程序 `ShuiHuEdit.Tests.exe` 直接跑、退出码 0/1，可直接进回归脚本。
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>ShuiHuEdit.Tests</RootNamespace>
+    <AssemblyName>ShuiHuEdit.Tests</AssemblyName>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <!-- net48 Exe 默认 Prefer32Bit=true；本程序无大内存/指针需求，保持默认即可。 -->
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\ShuiHuEdit.Core\ShuiHuEdit.Core.csproj" />
+  </ItemGroup>
+
+</Project>

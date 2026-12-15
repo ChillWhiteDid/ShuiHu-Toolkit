@@ -1,0 +1,29 @@
+{
+    "schema":  1,
+    "note":  "所有被跟踪图片的 SHA-256。更新图片前必须人工审阅；随后运行 tools/check-privacy.ps1 -UpdateImageAllowlist 并一并提交本文件。",
+    "images":  {
+                   "doc/editor/reference/旧界面-人物编辑.png":  "c335882231805a6fb8f347e1442cdb0964e821789d267f25d7a33a8d461c58d1",
+                   "doc/editor/reference/旧界面-主窗口.png":  "76983f8be03e75b7fa3d7d507cd10b82919f3c3203064df48d1a0751b981ca09",
+                   "doc/editor/screenshots/01-存档页.png":  "d2a32ba638e626f89701ff5f324cdd8c9b4f21d53c875d207153f731f173ca2b",
+                   "doc/editor/screenshots/02-道具页.png":  "89f6b262ddd876a56d557730a943edc394acdcb9697046a45c9bd28815105813",
+                   "doc/editor/screenshots/03-人物编辑页.png":  "fa1fe71867ac95adb2ce586f3594275a2f7d6e2d77eb4d0ff2723ac69c8471ad",
+                   "doc/editor/screenshots/04-关卡编辑页.png":  "f85474579bd24c7583733a609e720172b5363e882a13b892052c09e85b187b1e",
+                   "doc/reverse/archive_reference/程序示意草图.png":  "6728a1d26d644ef4a689f20f732c27e17cba67e3c4490c8764ff5a76161ccf90",
+                   "doc/reverse/evidence/probe_crit99_20261111.png":  "689c862435a38e824ad473ada1f0d409c4509d6ae2c022abcbf7df38dc8fd261",
+                   "out/shots/autoplay-level.png":  "5d4b376846f6120b0114dc1e96304a57377ee9ce2ecd436c7b32d6ae46832b8f",
+                   "out/shots/avi-fill4.png":  "7bf9bb90282ecca9a625f1f6b7bf45daef979a7e82cdb8eef6838c8865eb13e8",
+                   "out/shots/border-window.png":  "0d1d50cfec99729ae1bb7b1706b43fe53ca22107abe6346e34298389d9353229",
+                   "out/shots/creation-dpi.png":  "dfa04cfea0877185b4d60f2563ae8bd14874791a8e6f0fbb9c515dd801942625",
+                   "out/shots/ff-after.png":  "a23ab59ef5689e380007c922852620ad9e8e8557a36bec336eb913313a15b91c",
+                   "out/shots/ff-before.png":  "ac15680bed2f6fbce9a2f770d9424629101d41f215b0a1b025cfe4b5d42623b5",
+                   "out/shots/ff-level.png":  "beff45328a7137118fc114c68dba293d429f5701110caad0eeb6c93e0aad5102",
+                   "out/shots/frame-00030.png":  "2f8234183605680989ecf0130c3fc35bdb0c4328b55d88e5a51a750ae9df8452",
+                   "out/shots/frame-00220.png":  "3aee97c7b3190347275ba7d139ed5ee5b2eef034b76f6e4d6aaf1f3e42281d8c",
+                   "out/shots/frame-00235.png":  "eebcd5f37e398da229aa986b40fcedfcad91c87c9218ae8610249ce917536736",
+                   "out/shots/frame-00240.png":  "34fc7298e7f1a87d098085eaff0eae1e77b435b81a071830de863cc7d1dec4f9",
+                   "out/shots/level1-loaded.png":  "9fff6b5c20296d6d9cbe38cddfaa7710f4d2c592aac7e99fee37f1e732eb5207",
+                   "out/shots/newgame-screen.png":  "7d7d13c619378dfa02fc3c88f36cd3c9b93fd5e750f1696b40025e2d36d4f933",
+                   "out/shots/shim-click-newgame.png":  "7d7d13c619378dfa02fc3c88f36cd3c9b93fd5e750f1696b40025e2d36d4f933",
+                   "out/shots/v2-scale2-window.png":  "96e2cf345c26db53aa1889a801b639fa62bc36ec1c02ae5db384d01e03793674"
+               }
+}

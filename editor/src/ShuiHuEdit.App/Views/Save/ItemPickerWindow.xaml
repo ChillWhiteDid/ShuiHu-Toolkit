@@ -1,0 +1,92 @@
+<Window x:Class="ShuiHuEdit.App.Views.Save.ItemPickerWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="选择道具" Width="680" Height="640" MinWidth="560" MinHeight="440"
+        WindowStartupLocation="CenterOwner" ResizeMode="NoResize" ShowInTaskbar="False"
+        Background="{StaticResource Brush.Bg}" Foreground="{StaticResource Brush.Text}"
+        FontFamily="{StaticResource Font.Ui}" FontSize="{StaticResource Font.Size}"
+        UseLayoutRounding="True">
+    <!-- 存档页专用：从 GOODS.DAB 200 件里按名字 / ID 搜索选一件道具（槽 0..6） -->
+    <Grid Margin="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- 标题信息 -->
+        <StackPanel Grid.Row="0" Margin="0,0,0,8">
+            <TextBlock x:Name="HeaderText" Text="选择道具" FontSize="15" FontWeight="SemiBold" />
+            <TextBlock x:Name="HintText" Text="共 200 件道具；双击或回车确定。"
+                       Foreground="{StaticResource Brush.TextFaint}" FontSize="11" Margin="0,4,0,0"
+                       TextWrapping="Wrap" />
+        </StackPanel>
+
+        <!-- 搜索行 -->
+        <Grid Grid.Row="1" Margin="0,0,0,8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" Text="搜索" Style="{StaticResource Text.FieldLabel}" Margin="0,0,8,0" />
+            <TextBox Grid.Column="1" x:Name="SearchBox" Height="28" Padding="6,2"
+                     ToolTip="输入名字片段或道具 ID（空 = 全部）" TextChanged="SearchBox_TextChanged" />
+            <TextBlock Grid.Column="2" x:Name="CountText" Style="{StaticResource Text.Faint}"
+                       VerticalAlignment="Center" Margin="10,0,0,0" />
+        </Grid>
+
+        <!-- 道具表 -->
+        <Border Grid.Row="2" Style="{StaticResource Card}" Padding="0">
+            <DataGrid x:Name="ItemGrid" BorderThickness="0" RowHeight="22" IsReadOnly="True"
+                      CanUserAddRows="False" CanUserDeleteRows="False" AutoGenerateColumns="False"
+                      SelectionMode="Single" SelectionUnit="FullRow"
+                      HeadersVisibility="Column" GridLinesVisibility="None"
+                      MouseDoubleClick="ItemGrid_MouseDoubleClick"
+                      ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                <DataGrid.Columns>
+                    <DataGridTextColumn Header="ID" Binding="{Binding Id}" Width="46" />
+                    <DataGridTextColumn Header="名字" Binding="{Binding NameText}" Width="*" MinWidth="120" />
+                    <DataGridTextColumn Header="类别" Binding="{Binding KindText}" Width="60" />
+                    <DataGridTextColumn Header="攻" Binding="{Binding AtkText}" Width="44" />
+                    <DataGridTextColumn Header="防" Binding="{Binding DefText}" Width="44" />
+                    <DataGridTextColumn Header="敏" Binding="{Binding AgiText}" Width="44" />
+                    <DataGridTextColumn Header="杀" Binding="{Binding CritText}" Width="44" />
+                    <DataGridTextColumn Header="移" Binding="{Binding MoveText}" Width="44" />
+                </DataGrid.Columns>
+            </DataGrid>
+        </Border>
+
+        <!-- 找不到 GOODS.DAB 时的手输兜底 -->
+        <Grid Grid.Row="3" x:Name="ManualPanel" Margin="0,8,0,0" Visibility="Collapsed">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="80" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" Text="道具 id" Style="{StaticResource Text.FieldLabel}" Margin="0,0,8,0" />
+            <TextBox Grid.Column="1" x:Name="ManualIdBox" Height="28" Padding="6,2" />
+            <TextBlock Grid.Column="2" Text="找不到 GOODS.DAB：只能手输道具 id（0 = 清空该槽，1..200）"
+                       Style="{StaticResource Text.Faint}" VerticalAlignment="Center" Margin="8,0,0,0"
+                       TextWrapping="Wrap" />
+        </Grid>
+
+        <!-- 按钮行 -->
+        <Grid Grid.Row="4" Margin="0,12,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Button Grid.Column="0" Content="清空该槽" Width="110" Height="30" Click="ClearButton_Click"
+                    ToolTip="把该槽置 0（空槽），并把该槽的装备缓存清零" />
+            <StackPanel Grid.Column="2" Orientation="Horizontal">
+                <Button Content="取消" Width="90" Height="30" Margin="0,0,8,0" Click="CancelButton_Click" />
+                <Button Content="确定" Width="100" Height="30" Style="{StaticResource Button.Accent}"
+                        Click="OkButton_Click" IsDefault="True" />
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Window>

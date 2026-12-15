@@ -1,0 +1,201 @@
+<Window x:Class="ShuiHuEdit.App.Views.ShellWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="clr-namespace:ShuiHuEdit.App.ViewModels"
+        Title="{Binding WindowTitle}"
+        MinWidth="1280" MinHeight="800"
+        Background="{StaticResource Brush.Bg}"
+        Foreground="{StaticResource Brush.Text}"
+        FontFamily="{StaticResource Font.Ui}" FontSize="{StaticResource Font.Size}"
+        WindowStartupLocation="CenterScreen"
+        UseLayoutRounding="True">
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="48" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="28" />
+        </Grid.RowDefinitions>
+
+        <!-- ================= 工具条（v2：路径 = 游戏目录 + 文件下拉） ================= -->
+        <Border Grid.Row="0" Background="{StaticResource Brush.Panel}"
+                BorderBrush="{StaticResource Brush.Border}" BorderThickness="0,0,0,1">
+            <Grid Margin="10,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" MinWidth="240" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <TextBlock Grid.Column="0" Text="游戏目录" Style="{StaticResource Text.FieldLabel}"
+                           Margin="0,0,8,0" />
+                <TextBox Grid.Column="1" Text="{Binding GameDirectory, UpdateSourceTrigger=LostFocus}"
+                         ToolTip="选择游戏目录（含 Data\Map\Save 的文件夹）；回车即扫描" Margin="0,0,6,0" />
+                <Button Grid.Column="2" Content="浏览…" Command="{Binding BrowseCommand}" Width="72" Margin="0,0,4,0" />
+                <Button Grid.Column="3" Content="重载" Command="{Binding ReloadCommand}" Width="64" Margin="0,0,14,0" />
+
+                <StackPanel Grid.Column="4" Orientation="Horizontal" Margin="0,0,10,0">
+                    <TextBlock Text="存档" Style="{StaticResource Text.FieldLabel}" Margin="0,0,6,0" />
+                    <ComboBox Width="150" ItemsSource="{Binding SaveChoices}" SelectedItem="{Binding SelectedSave}"
+                              DisplayMemberPath="Name" ToolTip="Save\*.sav（多个时下拉选择）" />
+                </StackPanel>
+                <StackPanel Grid.Column="5" Orientation="Horizontal" Margin="0,0,10,0">
+                    <TextBlock Text="道具" Style="{StaticResource Text.FieldLabel}" Margin="0,0,6,0" />
+                    <ComboBox Width="232" ItemsSource="{Binding GoodsChoices}" SelectedItem="{Binding SelectedGoods}"
+                              DisplayMemberPath="Name" ToolTip="Data\GOODS*.DAB" />
+                </StackPanel>
+                <StackPanel Grid.Column="6" Orientation="Horizontal" Margin="0,0,16,0">
+                    <TextBlock Text="地图" Style="{StaticResource Text.FieldLabel}" Margin="0,0,6,0" />
+                    <ComboBox Width="150" ItemsSource="{Binding MapChoices}" SelectedItem="{Binding SelectedMap}"
+                              DisplayMemberPath="Display" ToolTip="Map\*.MAP（同名 .ACT 自动配对）" />
+                </StackPanel>
+
+                <Button Grid.Column="7" Content="{Binding WriteLabel}" Command="{Binding WriteCommand}"
+                        Style="{StaticResource Button.Accent}" Width="110" Margin="0,0,6,0"
+                        IsEnabled="{Binding CanWrite}" />
+                <Button Grid.Column="8" Content="恢复…" Command="{Binding RestoreCommand}" Width="84" Margin="0,0,12,0" />
+
+                <TextBlock Grid.Column="9" Text="{Binding DirectoryHint}" Style="{StaticResource Text.Faint}"
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="360" />
+            </Grid>
+        </Border>
+
+        <!-- ================= 主体：左导航 + 页面 ================= -->
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="220" MinWidth="180" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- 左导航 -->
+            <Border Grid.Column="0" Background="{StaticResource Brush.Panel}"
+                    BorderBrush="{StaticResource Brush.Border}" BorderThickness="0,0,1,0">
+                <DockPanel>
+                    <DockPanel.LastChildFill>True</DockPanel.LastChildFill>
+                    <ListBox x:Name="NavList" Background="Transparent" BorderThickness="0"
+                             SelectionChanged="NavList_SelectionChanged"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="{x:Type ListBoxItem}">
+                                <Setter Property="Padding" Value="0" />
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="{x:Type ListBoxItem}">
+                                            <Border x:Name="bd" Background="Transparent" Height="44">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="3" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border x:Name="bar" Grid.Column="0" Background="Transparent" />
+                                                    <ContentPresenter Grid.Column="1" VerticalAlignment="Center"
+                                                                      HorizontalAlignment="Stretch" />
+                                                </Grid>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="bd" Property="Background" Value="{StaticResource Brush.PanelAlt}" />
+                                                </Trigger>
+                                                <Trigger Property="IsSelected" Value="True">
+                                                    <Setter TargetName="bd" Property="Background" Value="{StaticResource Brush.Selection}" />
+                                                    <Setter TargetName="bar" Property="Background" Value="{StaticResource Brush.Accent}" />
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate DataType="{x:Type vm:NavItemViewModel}">
+                                <Grid Margin="14,0,10,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="20" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="{Binding Icon}" FontFamily="Segoe MDL2 Assets"
+                                               FontSize="16" VerticalAlignment="Center"
+                                               Foreground="{StaticResource Brush.TextDim}" />
+                                    <TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="13"
+                                               VerticalAlignment="Center" Margin="10,0,0,0"
+                                               Foreground="{StaticResource Brush.Text}" />
+                                    <Border Grid.Column="2" Background="{StaticResource Brush.PanelAlt}"
+                                            CornerRadius="3" Padding="5,1" VerticalAlignment="Center"
+                                            Visibility="{Binding BadgeVisibility}">
+                                        <TextBlock Text="{Binding Badge}" FontSize="10"
+                                                   Foreground="{StaticResource Brush.TextFaint}" />
+                                    </Border>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                        <ListBox.GroupStyle>
+                            <GroupStyle>
+                                <GroupStyle.HeaderTemplate>
+                                    <DataTemplate>
+                                        <!-- 分组标题：9pt 灰（草图 §13.1） -->
+                                        <TextBlock Text="{Binding Name}" FontSize="12"
+                                                   Foreground="{StaticResource Brush.TextFaint}"
+                                                   Margin="14,10,10,4" />
+                                    </DataTemplate>
+                                </GroupStyle.HeaderTemplate>
+                            </GroupStyle>
+                        </ListBox.GroupStyle>
+                    </ListBox>
+                </DockPanel>
+            </Border>
+
+            <!-- 页面区：标题条 + 内容 -->
+            <Grid Grid.Column="1">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="44" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <Border Grid.Row="0" BorderBrush="{StaticResource Brush.Border}" BorderThickness="0,0,0,1"
+                        Background="{StaticResource Brush.Bg}">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0">
+                        <TextBlock Text="{Binding PageTitle}" Style="{StaticResource Text.PageTitle}" />
+                        <TextBlock Text="{Binding PageSubtitle}" Style="{StaticResource Text.Faint}"
+                                   VerticalAlignment="Center" Margin="12,0,0,0" />
+                    </StackPanel>
+                </Border>
+
+                <ContentControl Grid.Row="1" Content="{Binding CurrentPageView}" />
+            </Grid>
+        </Grid>
+
+        <!-- ================= 状态栏 ================= -->
+        <Border Grid.Row="2" Background="{StaticResource Brush.Panel}"
+                BorderBrush="{StaticResource Brush.Border}" BorderThickness="0,1,0,0">
+            <Grid Margin="12,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="90" />
+                    <ColumnDefinition Width="300" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="{Binding CurrentFileText}" Style="{StaticResource Text.Dim}"
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" FontSize="11" />
+                <TextBlock Grid.Column="1" Text="{Binding DirtyText}" VerticalAlignment="Center" FontSize="11"
+                           Foreground="{StaticResource Brush.Warn}" />
+                <TextBlock Grid.Column="2" Text="{Binding ContextStats}" Style="{StaticResource Text.Dim}"
+                           VerticalAlignment="Center" FontSize="11" TextTrimming="CharacterEllipsis" />
+                <TextBlock Grid.Column="3" Text="{Binding GameHint}" VerticalAlignment="Center" FontSize="11"
+                           Foreground="{StaticResource Brush.Warn}" Margin="0,0,16,0" />
+                <TextBlock Grid.Column="4" Text="{Binding LastOperation}" Style="{StaticResource Text.Faint}"
+                           VerticalAlignment="Center" FontSize="11" MaxWidth="360"
+                           TextTrimming="CharacterEllipsis" />
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

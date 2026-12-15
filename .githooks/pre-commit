@@ -1,0 +1,12 @@
+#!/bin/sh
+# 隐私门禁：提交前扫描暂存区（含图片 allowlist）。
+set -e
+root="$(git rev-parse --show-toplevel)"
+if command -v pwsh >/dev/null 2>&1; then
+  exec pwsh -NoProfile -File "$root/tools/check-privacy.ps1" -Staged
+elif command -v powershell.exe >/dev/null 2>&1; then
+  exec powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$root/tools/check-privacy.ps1" -Staged
+else
+  echo "check-privacy: 需要 PowerShell（pwsh 或 powershell.exe）" >&2
+  exit 2
+fi

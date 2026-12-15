@@ -1,0 +1,19 @@
+# ============================================================
+# ShuiHu-Toolkit  .gitattributes
+#
+# 本仓库按【字节原样】存储，禁止任何换行/编码转换：
+#   - tools\*.ps1 是 UTF-8 带 BOM（PowerShell 5.1 无 BOM 会按 ANSI 读，中文全乱）
+#   - 部分 .ps1/.bat/.c 用 LF、部分 .md 用 CRLF
+#   - bin\shim.ini 是 UTF-16 LE
+# 一旦让 git 做 text=auto / eol 转换，BOM 或行尾会被改写，脚本直接坏。
+# ============================================================
+
+* -text
+
+# 明确标成二进制，diff 时不展开
+*.png  binary
+*.bmp  binary
+*.dll  binary
+*.exe  binary
+*.ini  binary
+*.reg  binary

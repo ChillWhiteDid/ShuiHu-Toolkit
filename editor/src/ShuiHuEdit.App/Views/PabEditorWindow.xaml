@@ -1,0 +1,229 @@
+<Window x:Class="ShuiHuEdit.App.Views.PabEditorWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="PAB 脚本编辑"
+        Width="1180" Height="780"
+        MinWidth="900" MinHeight="560"
+        Background="{StaticResource Brush.Bg}"
+        Foreground="{StaticResource Brush.Text}"
+        FontFamily="{StaticResource Font.Ui}" FontSize="{StaticResource Font.Size}"
+        WindowStartupLocation="CenterOwner"
+        UseLayoutRounding="True">
+    <Window.Resources>
+        <!-- 共享 Theme 只定义了 TextBox/DataGrid/ListBox，没有 TabItem；这里补深色页签，避免默认白底割裂。 -->
+        <Style TargetType="{x:Type TabItem}">
+            <Setter Property="Foreground" Value="{StaticResource Brush.TextDim}" />
+            <Setter Property="Padding" Value="10,4" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type TabItem}">
+                        <Border x:Name="bd" Background="{StaticResource Brush.Panel}"
+                                BorderBrush="{StaticResource Brush.Border}" BorderThickness="1,1,1,0"
+                                CornerRadius="3,3,0,0" Margin="0,0,2,0">
+                            <ContentPresenter ContentSource="Header" Margin="{TemplateBinding Padding}"
+                                              HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="{StaticResource Brush.PanelAlt}" />
+                                <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource Brush.Accent}" />
+                                <Setter Property="Foreground" Value="{StaticResource Brush.Text}" />
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource Brush.BorderStrong}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+    <Grid Margin="10">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- 文件 + 头字段 -->
+        <Border Grid.Row="0" Style="{StaticResource Card}" Padding="12,8" Margin="0,0,0,6">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <TextBlock x:Name="FileText" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="WarningText" Foreground="{StaticResource Brush.Warn}" FontSize="11"
+                               TextWrapping="Wrap" Margin="0,2,0,0" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="12,0,0,0" VerticalAlignment="Center">
+                    <TextBlock Text="A 剧情/旁白" Style="{StaticResource Text.FieldLabel}" Margin="0,0,5,0" />
+                    <TextBox x:Name="HeaderABox" Width="60" Height="26" ToolTip="PAB 头 +0x09；A=0 复用场景，A=2/5 会触发旁路对话" />
+                </StackPanel>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="12,0,0,0" VerticalAlignment="Center">
+                    <TextBlock Text="B 下一关" Style="{StaticResource Text.FieldLabel}" Margin="0,0,5,0" />
+                    <TextBox x:Name="HeaderBBox" Width="60" Height="26" ToolTip="PAB 头 +0x0B；下一关槽号，76=通关" />
+                </StackPanel>
+                <StackPanel Grid.Column="3" Orientation="Horizontal" Margin="12,0,0,0" VerticalAlignment="Center">
+                    <TextBlock Text="C 剧情标志" Style="{StaticResource Text.FieldLabel}" Margin="0,0,5,0" />
+                    <TextBox x:Name="HeaderCBox" Width="60" Height="26" ToolTip="PAB 头 +0x0D；剧情关标志" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- 三栏：段 / 记录 / payload -->
+        <Grid Grid.Row="1" Grid.RowSpan="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="250" />
+                <ColumnDefinition Width="6" />
+                <ColumnDefinition Width="430" />
+                <ColumnDefinition Width="6" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- 段列表 -->
+            <Border Grid.Column="0" Style="{StaticResource Card}" Padding="0">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <Border Grid.Row="0" Padding="10,8,10,6" BorderBrush="{StaticResource Brush.Border}"
+                            BorderThickness="0,0,0,1">
+                        <StackPanel>
+                            <TextBlock Text="段（segments）" Style="{StaticResource Text.CardTitle}" Margin="0" />
+                            <TextBlock x:Name="SegmentCountText" Style="{StaticResource Text.Faint}" Margin="0,4,0,0" />
+                        </StackPanel>
+                    </Border>
+                    <ListBox x:Name="SegmentList" Grid.Row="1" SelectionChanged="SegmentList_SelectionChanged"
+                             ScrollViewer.VerticalScrollBarVisibility="Auto">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding Summary}" FontFamily="Consolas, Microsoft YaHei UI"
+                                           FontSize="11" Margin="2,1" />
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </Grid>
+            </Border>
+
+            <!-- 记录列表 -->
+            <Border Grid.Column="2" Style="{StaticResource Card}" Padding="0">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <Border Grid.Row="0" Padding="10,8,10,6" BorderBrush="{StaticResource Brush.Border}"
+                            BorderThickness="0,0,0,1">
+                        <TextBlock x:Name="SegmentInfoText" Style="{StaticResource Text.CardTitle}" Margin="0" />
+                    </Border>
+                    <TextBox x:Name="ConditionBox" Grid.Row="1" Margin="8,6,8,4" Height="48"
+                             IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap"
+                             VerticalScrollBarVisibility="Auto"
+                             ToolTip="条件字节码（原始十六进制，只读；由 FUN_00411410 递归解析）" />
+                    <Grid Grid.Row="2" Margin="6,0,6,6">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <TextBlock Grid.Row="0" Text="主流 N1（脚本）" Style="{StaticResource Text.FieldLabel}"
+                                   Margin="2,0,0,3" />
+                        <DataGrid x:Name="MainGrid" Grid.Row="1" SelectionChanged="RecordGrid_SelectionChanged"
+                                  ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                                  ScrollViewer.VerticalScrollBarVisibility="Auto" MinHeight="120">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="序号" Binding="{Binding Index}" Width="44" />
+                                <DataGridTextColumn Header="类型" Binding="{Binding TypeName}" Width="132" />
+                                <DataGridTextColumn Header="arg" Binding="{Binding Arg}" Width="46" />
+                                <DataGridTextColumn Header="len" Binding="{Binding Length}" Width="44" />
+                                <DataGridTextColumn Header="预览" Binding="{Binding Text}" Width="*" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                        <TextBlock Grid.Row="2" Text="副流 N2（文本/条件）" Style="{StaticResource Text.FieldLabel}"
+                                   Margin="2,5,0,3" />
+                        <DataGrid x:Name="SubGrid" Grid.Row="3" SelectionChanged="RecordGrid_SelectionChanged"
+                                  ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                                  ScrollViewer.VerticalScrollBarVisibility="Auto" MinHeight="95">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="序号" Binding="{Binding Index}" Width="44" />
+                                <DataGridTextColumn Header="类型" Binding="{Binding TypeName}" Width="132" />
+                                <DataGridTextColumn Header="len" Binding="{Binding Length}" Width="44" />
+                                <DataGridTextColumn Header="预览" Binding="{Binding Text}" Width="*" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </Grid>
+                    <TextBlock Grid.Row="3" x:Name="RecordHintText" Style="{StaticResource Text.Faint}"
+                               Margin="8,0,8,8" TextWrapping="Wrap"
+                               Text="选中记录后可编辑 payload；修改后点「应用」再保存。文本按 Big5 写回。" />
+                </Grid>
+            </Border>
+
+            <!-- payload 编辑 -->
+            <Border Grid.Column="4" Style="{StaticResource Card}" Padding="10">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <TextBlock Grid.Row="0" x:Name="RecordInfoText" Style="{StaticResource Text.CardTitle}"
+                               Margin="0,0,0,6" />
+                    <TextBlock Grid.Row="1" Text="文本（Big5 / 繁体；只对文本记录启用）"
+                               Style="{StaticResource Text.Faint}" Margin="0,0,0,4" />
+                    <TextBox Grid.Row="2" x:Name="TextEditor" AcceptsReturn="True" TextWrapping="Wrap"
+                             VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                             FontSize="13" Margin="0,0,0,6" />
+                    <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="0,0,0,6">
+                        <Button x:Name="ApplyTextBtn" Content="应用文本" Width="86" Height="28"
+                                Click="ApplyText_Click" />
+                        <TextBlock Text="（Big5 不支持的简体字会被拒绝）" Style="{StaticResource Text.Faint}"
+                                   VerticalAlignment="Center" Margin="8,0,0,0" />
+                    </StackPanel>
+                    <TextBox Grid.Row="4" x:Name="HexEditor" AcceptsReturn="True" TextWrapping="Wrap"
+                             VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                             FontFamily="Consolas, Microsoft YaHei UI" FontSize="11" Margin="0,0,0,6"
+                             ToolTip="原始 payload 十六进制（空格可有可无）；所有记录通用" />
+                    <StackPanel Grid.Row="5" Orientation="Horizontal">
+                        <Button x:Name="ApplyHexBtn" Content="应用十六进制" Width="108" Height="28"
+                                Click="ApplyHex_Click" />
+                        <TextBlock x:Name="PayloadStatusText" Style="{StaticResource Text.Faint}"
+                                   VerticalAlignment="Center" Margin="8,0,0,0" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- 底栏 -->
+        <Border Grid.Row="3" Background="{StaticResource Brush.Panel}" BorderBrush="{StaticResource Brush.Border}"
+                BorderThickness="1" CornerRadius="4" Padding="10,7" Margin="0,6,0,0">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" x:Name="StatusText" Style="{StaticResource Text.Dim}" VerticalAlignment="Center"
+                           TextWrapping="Wrap" />
+                <Button Grid.Column="1" Content="预览当前段…" Width="112" Height="32" Margin="8,0,6,0"
+                        Click="Preview_Click"
+                        ToolTip="按游戏式对白播放当前段的 N1 0x0D；不评估条件、不播音频" />
+                <Button Grid.Column="2" Content="保存到 PAB…" Width="128" Height="32" Margin="0,0,6,0"
+                        Style="{StaticResource Button.Accent}" Click="Save_Click" />
+                <Button Grid.Column="3" Content="关闭" Width="72" Height="32" Click="Close_Click" />
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

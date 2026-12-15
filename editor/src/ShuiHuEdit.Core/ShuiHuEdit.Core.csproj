@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 数据层：解析 / 校验 / 备份 / 写盘。纯 C#，不依赖任何平台 API。 -->
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <RootNamespace>ShuiHuEdit.Core</RootNamespace>
+    <AssemblyName>ShuiHuEdit.Core</AssemblyName>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+  </PropertyGroup>
+
+</Project>

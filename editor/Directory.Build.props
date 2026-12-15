@@ -1,0 +1,33 @@
+<Project>
+
+  <!--
+    编辑器公共构建属性（作用于 editor\ 下所有工程）。
+    约定：net48 单目标 + SDK 风格 + 引用程序集包（见 doc\editor\开发说明.md）
+    - 目标框架 net48：Win10 1903+/Win11 自带 .NET Framework 4.8，用户零安装
+    - 不引入第三方包：唯一依赖是 Microsoft.NETFramework.ReferenceAssemblies（编译期必需）
+    - 源文件一律 UTF-8，显式 CodePage 避免无 BOM 文件被按系统 ANSI 读
+  -->
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <CodePage>65001</CodePage>
+    <Deterministic>true</Deterministic>
+    <DebugType Condition="'$(Configuration)'=='Release'">none</DebugType>
+    <DebugType Condition="'$(Configuration)'!='Release'">portable</DebugType>
+    <DebugSymbols Condition="'$(Configuration)'=='Release'">false</DebugSymbols>
+    <WarningLevel>4</WarningLevel>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
+    <Company>ShuiHu Toolkit</Company>
+    <Product>ShuiHuEdit</Product>
+    <Version>2.1.0</Version>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+
+</Project>

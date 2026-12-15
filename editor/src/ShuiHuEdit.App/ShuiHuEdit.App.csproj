@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    WPF 界面（net48 单目标）。界面设计依据见 doc\editor\界面草图-v1.md。
+    - 只依赖 OS 自带组件（WPF + System.Windows.Forms 仅用于「选文件夹」对话框）
+    - AnyCPU；不需要原生依赖
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <UseWPF>true</UseWPF>
+    <!-- 仅用于 FolderBrowserDialog（net48 的 WPF 没有内置文件夹选择器）；属 OS 自带组件，不引入第三方包 -->
+    <UseWindowsForms>true</UseWindowsForms>
+    <RootNamespace>ShuiHuEdit.App</RootNamespace>
+    <AssemblyName>ShuiHuEdit</AssemblyName>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ShuiHuEdit.Core\ShuiHuEdit.Core.csproj" />
+  </ItemGroup>
+
+</Project>

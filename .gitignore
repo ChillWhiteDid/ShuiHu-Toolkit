@@ -1,0 +1,52 @@
+# ============================================================
+# ShuiHu-Toolkit  .gitignore
+#
+# 入库原则：只提交【源码 / 脚本 / 文档 / 配置 / 证据文本与小图】。
+# 构建产物、运行日志、帧导出、游戏本体副本、大体积派生物一律不入库。
+# ============================================================
+
+# ---------- 构建产物（build\*.bat 可重新生成） ----------
+/bin/ShuiHuDDraw.dll
+/shim/probe/probe.exe
+
+# ---------- 运行时日志与帧导出（dump 每张 900KB，跑一次就有） ----------
+/bin/shim.log
+/bin/dump/
+
+# ---------- 游戏本体副本：314 MB、第三方版权，只在本地 out\game\ 运行 ----------
+# 由 tools\observe-copy.ps1 从 ..\ShuiHu_ORI\ + ..\ShuiHu_Patched\ 复制/合并而来，绝不入库
+/out/game/
+
+# ---------- 本机注册表备份（安装前快照，指回本机绝对路径，只在本机有意义） ----------
+/out/backup/
+
+# ---------- 反汇编 / 大体积派生物（4.2 MB，REA 可重新导出） ----------
+/out/tmp/
+
+# ---------- 探针运行输出（probe\probe.exe 生成） ----------
+/shim/probe/out/
+
+# ---------- 发布产物（dist\make-release.ps1 生成；附件走 GitHub Release，不入库） ----------
+/dist/staging/
+/dist/*.zip
+/dist/SHA256SUMS.txt
+
+# ---------- 杂项 ----------
+.vscode/
+*.log
+*.tmp
+*.bak
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# ---------- 编辑器构建产物（dotnet build 生成；build\build-editor.bat 可重建） ----------
+/editor/**/bin/
+/editor/**/obj/
+/editor/.vs/
+
+# ---------- 隐私门禁的本地状态（不入库） ----------
+.privacy/*.local
+
+# ---------- 私有验证工程（P1 期间子代理用；out\tmp 已整体忽略） ----------
+/out/tmp/

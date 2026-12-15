@@ -1,0 +1,463 @@
+<infra:PageBase x:Class="ShuiHuEdit.App.Views.MapPage"
+                xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                xmlns:infra="clr-namespace:ShuiHuEdit.App.Infrastructure"
+                xmlns:controls="clr-namespace:ShuiHuEdit.App.Controls">
+
+    <!--
+        本页局部样式：共享主题 Theme\Dark.xaml 只给了 ComboBox / ToggleButton 的配色、没有给模板，
+        而 WPF 默认模板是浅色（深色主题下「深底 + 近白字」会看不清）。这里在本页范围内补一套深色模板，
+        不动共享 Theme（本页私有 Resources 生效域）。
+    -->
+    <infra:PageBase.Resources>
+        <Style TargetType="{x:Type ComboBox}">
+            <Setter Property="Background" Value="{StaticResource Brush.Panel}" />
+            <Setter Property="Foreground" Value="{StaticResource Brush.Text}" />
+            <Setter Property="BorderBrush" Value="{StaticResource Brush.Border}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="MinHeight" Value="26" />
+            <Setter Property="SnapsToDevicePixels" Value="True" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type ComboBox}">
+                        <Grid>
+                            <ToggleButton x:Name="toggle" Focusable="False" ClickMode="Press"
+                                          IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+                                <ToggleButton.Template>
+                                    <ControlTemplate TargetType="{x:Type ToggleButton}">
+                                        <Border x:Name="bd"
+                                                Background="{Binding Background, RelativeSource={RelativeSource AncestorType=ComboBox}}"
+                                                BorderBrush="{Binding BorderBrush, RelativeSource={RelativeSource AncestorType=ComboBox}}"
+                                                BorderThickness="{Binding BorderThickness, RelativeSource={RelativeSource AncestorType=ComboBox}}"
+                                                CornerRadius="4">
+                                            <Path HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,7,0"
+                                                  Data="M0,0 L7,0 L3.5,4 Z" Fill="{StaticResource Brush.TextDim}" />
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource Brush.BorderStrong}" />
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </ToggleButton.Template>
+                            </ToggleButton>
+                            <ContentPresenter Margin="8,0,22,0" VerticalAlignment="Center" HorizontalAlignment="Left"
+                                              IsHitTestVisible="False"
+                                              Content="{TemplateBinding SelectionBoxItem}"
+                                              ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" />
+                            <Popup x:Name="PART_Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}"
+                                   AllowsTransparency="True" Focusable="False" PopupAnimation="Fade">
+                                <Border MinWidth="{TemplateBinding ActualWidth}" MaxHeight="{TemplateBinding MaxDropDownHeight}"
+                                        Background="{StaticResource Brush.PanelAlt}"
+                                        BorderBrush="{StaticResource Brush.BorderStrong}" BorderThickness="1"
+                                        CornerRadius="4">
+                                    <ScrollViewer Margin="0,2" SnapsToDevicePixels="True">
+                                        <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Contained" />
+                                    </ScrollViewer>
+                                </Border>
+                            </Popup>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style TargetType="{x:Type ComboBoxItem}">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{StaticResource Brush.Text}" />
+            <Setter Property="Padding" Value="8,4" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type ComboBoxItem}">
+                        <Border x:Name="bd" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsHighlighted" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="{StaticResource Brush.Selection}" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="{StaticResource Brush.AccentDim}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style TargetType="{x:Type ToggleButton}">
+            <Setter Property="Background" Value="{StaticResource Brush.PanelAlt}" />
+            <Setter Property="Foreground" Value="{StaticResource Brush.Text}" />
+            <Setter Property="BorderBrush" Value="{StaticResource Brush.Border}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="10,4" />
+            <Setter Property="MinHeight" Value="28" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type ToggleButton}">
+                        <Border x:Name="bd" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="4" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="{StaticResource Brush.Selection}" />
+                                <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource Brush.BorderStrong}" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="bd" Property="Background" Value="{StaticResource Brush.AccentDim}" />
+                                <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource Brush.Accent}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="bd" Property="Opacity" Value="0.45" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </infra:PageBase.Resources>
+    <!--
+        关卡编辑页（P5/P6）：MAP 棋盘 + ACT 布阵。
+        参照 doc\editor\reference\旧界面-主窗口.png（信息结构，不要求像素复刻）与草图 §4 / §13.5。
+        画布由 Controls\MapCanvas 自绘（GROUND/UPPER/GRID.GRP + DEFAULT.PAL，46/23 菱形投影）。
+    -->
+    <Grid Margin="12,8,12,8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />   <!-- 0 状态条 -->
+            <RowDefinition Height="Auto" />   <!-- 1 工具条 -->
+            <RowDefinition Height="*" />      <!-- 2 画布 + 图块板 -->
+            <RowDefinition Height="Auto" />   <!-- 3 分隔 -->
+            <RowDefinition x:Name="BoardRow" Height="332" />  <!-- 4 布阵面板 -->
+        </Grid.RowDefinitions>
+
+        <!-- ================= 状态条：MAP / ACT / 脏标记 / 资源提示 ================= -->
+        <Border Grid.Row="0" Background="{StaticResource Brush.Panel}" BorderBrush="{StaticResource Brush.Border}"
+                BorderThickness="1" CornerRadius="4" Padding="10,6">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="{Binding MapStatus}" FontWeight="SemiBold" FontSize="12"
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding MapStatus}" />
+                <TextBlock Grid.Column="1" Text="{Binding ActStatus}" Style="{StaticResource Text.Dim}" FontSize="12"
+                           VerticalAlignment="Center" Margin="18,0,0,0" />
+                <TextBlock Grid.Column="2" Text="{Binding DirtySummary}" Foreground="{StaticResource Brush.Warn}"
+                           FontSize="12" VerticalAlignment="Center" Margin="18,0,0,0" />
+                <TextBlock Grid.Column="3" Text="{Binding ResourceWarning}" Foreground="{StaticResource Brush.Warn}"
+                           FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="420"
+                           Margin="18,0,0,0" ToolTip="{Binding ResourceWarning}" />
+            </Grid>
+        </Border>
+
+        <!-- ================= 工具条：撤销/重做 · 缩放 · 网格 · 面板开关 · 定位/设置图块 ================= -->
+        <Border Grid.Row="1" Margin="0,6,0,6" Background="{StaticResource Brush.Panel}"
+                BorderBrush="{StaticResource Brush.Border}" BorderThickness="1" CornerRadius="4" Padding="8,5">
+            <WrapPanel Orientation="Horizontal">
+                <Button x:Name="UndoBtn" Content="撤销" Width="58" Height="28" Margin="0,0,4,0" Click="Undo_Click"
+                        ToolTip="整关快照撤销（Ctrl+Z）" />
+                <Button x:Name="RedoBtn" Content="重做" Width="58" Height="28" Margin="0,0,12,0" Click="Redo_Click"
+                        ToolTip="重做（Ctrl+Y）" />
+
+                <TextBlock Text="缩放" Style="{StaticResource Text.FieldLabel}" Margin="0,0,4,0" />
+                <ComboBox x:Name="ZoomCombo" Width="88" Height="28" Margin="0,0,12,0"
+                          SelectionChanged="ZoomCombo_SelectionChanged" ToolTip="25% / 100% / 200% / 400%（滚轮以鼠标位置为锚缩放）">
+                    <ComboBoxItem Content="25% 概览" />
+                    <ComboBoxItem Content="100%" />
+                    <ComboBoxItem Content="200%" />
+                    <ComboBoxItem Content="400%" />
+                </ComboBox>
+
+                <CheckBox x:Name="GridCheck" Content="网格" IsChecked="{Binding ShowGrid}" Margin="0,0,12,0"
+                          ToolTip="显示/隐藏菱形网格线" />
+                <ToggleButton x:Name="PaletteToggle" Content="图块板" Width="68" Height="28" Margin="0,0,4,0"
+                              IsChecked="{Binding PaletteVisible}" ToolTip="从 GROUND.GRP 里选图块当画笔（P6）" />
+                <ToggleButton x:Name="BoardToggle" Content="布阵面板" Width="84" Height="28" Margin="0,0,6,0"
+                              IsChecked="True" Checked="BoardToggle_Checked" Unchecked="BoardToggle_Unchecked"
+                              ToolTip="收起/展开下方布阵记录表" />
+                <Button x:Name="PabBtn" Content="PAB 脚本…" Width="96" Height="28" Margin="0,0,12,0"
+                        Click="Pab_Click"
+                        ToolTip="编辑当前关卡的 .PAB：A/B/C 头、对话/结局文本、回合上限、BGM/SE、条件查看" />
+
+                <TextBlock Text="X" Style="{StaticResource Text.FieldLabel}" Margin="0,0,3,0" />
+                <TextBox x:Name="LocateXBox" Width="46" Height="28" Margin="0,0,6,0" ToolTip="格 X（0..地图宽-1）" />
+                <TextBlock Text="Y" Style="{StaticResource Text.FieldLabel}" Margin="0,0,3,0" />
+                <TextBox x:Name="LocateYBox" Width="46" Height="28" Margin="0,0,4,0" ToolTip="格 Y（0..地图高-1）" />
+                <Button x:Name="LocateBtn" Content="定位" Width="56" Height="28" Margin="0,0,12,0" Click="Locate_Click" />
+
+                <TextBlock Text="tileId" Style="{StaticResource Text.FieldLabel}" Margin="0,0,4,0" />
+                <TextBox x:Name="TileInputBox" Width="64" Height="28" Margin="0,0,4,0"
+                         ToolTip="地面图块 id（1..GROUND.GRP 条目数，0=空）；写到「当前格」" />
+                <Button x:Name="ApplyTileBtn" Content="设置图块" Width="82" Height="28" Margin="0,0,12,0" Click="ApplyTile_Click" />
+
+                <TextBlock Text="{Binding PaintTileText}" Style="{StaticResource Text.Faint}" VerticalAlignment="Center" />
+            </WrapPanel>
+        </Border>
+
+        <!-- ================= 画布 + 图块板 ================= -->
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" Background="#FF0B0D10" BorderBrush="{StaticResource Brush.Border}"
+                    BorderThickness="1" CornerRadius="4" ClipToBounds="True">
+                <Grid>
+                    <controls:MapCanvas x:Name="Canvas" MouseLeftButtonUp="Canvas_MouseLeftButtonUp"
+                                  ToolTip="左键单击：选中该格单位（红框标记录格）；空白格 = 取消选中并把该格设为当前格（红框标出，新增单位会落这里）。拖动 = 平移，滚轮 = 缩放。" />
+
+                    <!-- 空状态引导 -->
+                    <Border Visibility="{Binding EmptyVisibility}" Background="{StaticResource Brush.Panel}"
+                            BorderBrush="{StaticResource Brush.Border}" BorderThickness="1" CornerRadius="6"
+                            HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="760" Padding="22,18">
+                        <StackPanel>
+                            <TextBlock Text="关卡编辑（MAP + ACT）" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,10" />
+                            <TextBlock Text="{Binding EmptyMessage}" TextWrapping="Wrap" LineHeight="22"
+                                       Style="{StaticResource Text.Dim}" />
+                            <TextBlock Text="写入流程：干跑变更清单 → 确认 → 各自备份 → 原子写 → 重读校验。"
+                                       Margin="0,12,0,0" Style="{StaticResource Text.Faint}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 左上 HUD：当前格 + 鼠标格 -->
+                    <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8"
+                            Background="#E6202227" BorderBrush="{StaticResource Brush.Border}" BorderThickness="1"
+                            CornerRadius="4" Padding="8,5" IsHitTestVisible="False">
+                        <StackPanel>
+                            <TextBlock Text="{Binding CurrentCellInfo}" FontSize="11" />
+                            <TextBlock Text="{Binding HoverInfo}" FontSize="11" Foreground="#FF9BA0A8" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 右下 HUD：缩放 / 相机 -->
+                    <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="8"
+                            Background="#E6202227" BorderBrush="{StaticResource Brush.Border}" BorderThickness="1"
+                            CornerRadius="4" Padding="8,4" IsHitTestVisible="False">
+                        <TextBlock x:Name="ViewInfoText" FontSize="11" Foreground="#FF9BA0A8" Text="缩放 100% · 相机 (0,0)" />
+                    </Border>
+                </Grid>
+            </Border>
+
+            <!-- ================= 图块板（P6，F7 开关） ================= -->
+            <Border Grid.Column="1" Width="322" Margin="6,0,0,0" Background="{StaticResource Brush.Panel}"
+                    BorderBrush="{StaticResource Brush.Border}" BorderThickness="1" CornerRadius="4"
+                    Padding="8" Visibility="{Binding PaletteVisibility}">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,6">
+                        <TextBlock Text="图块板" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,0" />
+                        <ComboBox x:Name="PaletteTabCombo" Width="96" Height="26" SelectionChanged="PaletteTabCombo_SelectionChanged"
+                                  ToolTip="GROUND = 地面图块（可当画笔）；UPPER/GRID 只读预览">
+                            <ComboBoxItem Content="GROUND" />
+                            <ComboBoxItem Content="UPPER" />
+                            <ComboBoxItem Content="GRID" />
+                        </ComboBox>
+                    </StackPanel>
+
+                    <Border Grid.Row="1" Background="{StaticResource Brush.Bg}" BorderBrush="{StaticResource Brush.Border}"
+                            BorderThickness="1" CornerRadius="4">
+                        <ListBox x:Name="PaletteList" ItemsSource="{Binding PaletteItems}"
+                                 SelectedItem="{Binding SelectedThumb, Mode=TwoWay}"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto">
+                            <ListBox.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <WrapPanel Orientation="Horizontal" />
+                                </ItemsPanelTemplate>
+                            </ListBox.ItemsPanel>
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="{x:Type ListBoxItem}">
+                                    <Setter Property="Padding" Value="0" />
+                                    <Setter Property="Margin" Value="1" />
+                                    <Setter Property="HorizontalContentAlignment" Value="Center" />
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="{x:Type ListBoxItem}">
+                                                <Border x:Name="bd" Background="Transparent" BorderBrush="Transparent"
+                                                        BorderThickness="1" CornerRadius="3" Padding="1">
+                                                    <ContentPresenter />
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="bd" Property="Background" Value="{StaticResource Brush.PanelAlt}" />
+                                                    </Trigger>
+                                                    <Trigger Property="IsSelected" Value="True">
+                                                        <Setter TargetName="bd" Property="Background" Value="{StaticResource Brush.AccentDim}" />
+                                                        <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource Brush.Accent}" />
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                </Style>
+                            </ListBox.ItemContainerStyle>
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel Width="31" ToolTip="{Binding Label}">
+                                        <Image Source="{Binding Image}" Width="30" Height="16" Stretch="Uniform"
+                                               RenderOptions.BitmapScalingMode="NearestNeighbor" />
+                                        <TextBlock Text="{Binding TileId}" FontSize="8" HorizontalAlignment="Center"
+                                                   Foreground="#FF9BA0A8" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </Border>
+
+                    <Grid Grid.Row="2" Margin="0,6,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Button Grid.Column="0" Content="上一页" Width="68" Height="26" Padding="2,0" Click="PalettePrev_Click" />
+                        <TextBlock Grid.Column="1" Text="{Binding PaletteInfo}" FontSize="10"
+                                   Foreground="{StaticResource Brush.TextDim}" TextWrapping="Wrap"
+                                   VerticalAlignment="Center" Margin="6,0" />
+                        <Button Grid.Column="2" Content="下一页" Width="68" Height="26" Padding="2,0" Click="PaletteNext_Click" />
+                    </Grid>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- ================= 分隔（可拖） ================= -->
+        <GridSplitter Grid.Row="3" Height="6" HorizontalAlignment="Stretch" Background="Transparent"
+                      ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" />
+
+        <!-- ================= 布阵面板（画布正下方） ================= -->
+        <Border Grid.Row="4" x:Name="BoardPanel" Background="{StaticResource Brush.Panel}"
+                BorderBrush="{StaticResource Brush.Border}" BorderThickness="1" CornerRadius="4" Padding="8,4">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="34" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <!-- 面板头：左=状态/提示（* 列 + 省略号，窗口变窄也不会压到右侧按钮），右=按钮组 -->
+                <Grid Grid.Row="0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="{Binding ActStatus}" FontWeight="SemiBold"
+                               VerticalAlignment="Center" Margin="0,0,12,0" />
+                    <TextBlock Grid.Column="1" Text="{Binding DirtySummary}" VerticalAlignment="Center"
+                               Foreground="{StaticResource Brush.Warn}" FontSize="11" Margin="0,0,12,0" />
+                    <TextBlock Grid.Column="2" Text="{Binding SelectionSummary}" VerticalAlignment="Center"
+                               Foreground="{StaticResource Brush.TextDim}" FontSize="11" Margin="0,0,12,0"
+                               TextTrimming="CharacterEllipsis"
+                               ToolTip="单击地图格 = 单选；先单击一格，再按住 Shift 点击另一格 = 矩形多选（批量新增/删除单位、批量设图块）" />
+                    <StackPanel Grid.Column="3" Orientation="Horizontal" HorizontalAlignment="Right">
+                        <!-- 新增单位：类型下拉 + 按钮成组，与右侧“对已有单位操作”的按钮区分开 -->
+                        <Border Background="{StaticResource Brush.PanelAlt}" BorderBrush="{StaticResource Brush.Border}"
+                                BorderThickness="1" CornerRadius="4" Padding="5,2" Margin="0,0,10,0"
+                                ToolTip="先选要新增的单位类型，再点「新增单位」；有矩形选择时区域内每格各加一个">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="新增" Style="{StaticResource Text.FieldLabel}" Margin="0,0,4,0" />
+                                <ComboBox x:Name="UnitTypeCombo" Width="150" Height="24"
+                                          ItemsSource="{Binding UnitTypeChoices}"
+                                          SelectedValuePath="Id" DisplayMemberPath="Text"
+                                          SelectedValue="{Binding NewUnitType, Mode=TwoWay}"
+                                          ToolTip="要新增的单位类型（HUMAN/MAN 职业索引）" />
+                                <Button x:Name="AddBtn" Content="新增单位" Width="80" Height="24" Margin="6,0,0,0"
+                                        Click="Add_Click" />
+                            </StackPanel>
+                        </Border>
+                        <Button x:Name="DeleteBtn" Content="删除单位" Width="86" Height="28" Margin="2,0,0,0" Click="Delete_Click"
+                                ToolTip="删除选中记录；有矩形选择时删除区域内所有布阵记录" />
+                        <Button x:Name="CopyBtn" Content="复制单位" Width="86" Height="28" Margin="2,0,0,0" Click="Copy_Click" />
+                        <Button x:Name="PasteBtn" Content="粘贴单位" Width="86" Height="28" Margin="2,0,0,0" Click="Paste_Click"
+                                ToolTip="粘贴到当前格；有矩形选择时区域内每格各贴一个（坐标随目标格改写）" />
+                    </StackPanel>
+                </Grid>
+
+                <!-- 字段行（绑定选中记录；未选中时整行置灰） -->
+                <WrapPanel x:Name="FieldsPanel" Grid.Row="1" Margin="0,6,0,8" IsEnabled="{Binding HasSelection}">
+                    <StackPanel Orientation="Horizontal" Margin="0,0,16,4">
+                        <TextBlock Text="类型" Style="{StaticResource Text.FieldLabel}" Margin="0,0,3,0" />
+                        <TextBox Width="48" Height="26" ToolTip="类型 id（= HUMAN.HUM 职业索引 / MAN 形象类，0..65535）"
+                                 Text="{Binding SelectedRow.Type, UpdateSourceTrigger=PropertyChanged, ValidatesOnDataErrors=True}" />
+                        <TextBlock Text="{Binding SelectedRow.TypeText}" Width="110" Margin="6,0,0,0" TextTrimming="CharacterEllipsis"
+                                   Foreground="{StaticResource Brush.TextDim}" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,16,4">
+                        <TextBlock Text="队别" Style="{StaticResource Text.FieldLabel}" Margin="0,0,3,0" />
+                        <ComboBox Width="104" Height="26" ItemsSource="{Binding TeamChoices}" SelectedValuePath="Id"
+                                  DisplayMemberPath="Text" SelectedValue="{Binding SelectedRow.Team, UpdateSourceTrigger=PropertyChanged}" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,16,4">
+                        <TextBlock Text="X" Style="{StaticResource Text.FieldLabel}" Margin="0,0,3,0" />
+                        <TextBox Width="46" Height="26" Text="{Binding SelectedRow.X, UpdateSourceTrigger=PropertyChanged, ValidatesOnDataErrors=True}" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,16,4">
+                        <TextBlock Text="Y" Style="{StaticResource Text.FieldLabel}" Margin="0,0,3,0" />
+                        <TextBox Width="46" Height="26" Text="{Binding SelectedRow.Y, UpdateSourceTrigger=PropertyChanged, ValidatesOnDataErrors=True}" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,16,4">
+                        <TextBlock Text="等级" Style="{StaticResource Text.FieldLabel}" Margin="0,0,3,0" />
+                        <TextBox Width="46" Height="26" Text="{Binding SelectedRow.Level, UpdateSourceTrigger=PropertyChanged, ValidatesOnDataErrors=True}" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,16,4">
+                        <TextBlock Text="动作" Style="{StaticResource Text.FieldLabel}" Margin="0,0,3,0" />
+                        <ComboBox Width="170" Height="26" ItemsSource="{Binding ActionChoices}" SelectedValuePath="Id"
+                                  DisplayMemberPath="Text" SelectedValue="{Binding SelectedRow.Action, UpdateSourceTrigger=PropertyChanged}" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,16,4">
+                        <TextBlock Text="标志" Style="{StaticResource Text.FieldLabel}" Margin="0,0,3,0" />
+                        <TextBox Width="40" Height="26" Text="{Binding SelectedRow.Flag, UpdateSourceTrigger=PropertyChanged, ValidatesOnDataErrors=True}" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,16,4">
+                        <TextBlock Text="朝向" Style="{StaticResource Text.FieldLabel}" Margin="0,0,3,0" />
+                        <ComboBox Width="80" Height="26" ItemsSource="{Binding FacingChoices}" SelectedValuePath="Id"
+                                  DisplayMemberPath="Text" SelectedValue="{Binding SelectedRow.Facing, UpdateSourceTrigger=PropertyChanged}" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,16,4">
+                        <TextBlock Text="单位号" Style="{StaticResource Text.FieldLabel}" Margin="0,0,3,0" />
+                        <TextBox Width="52" Height="26" ToolTip="记录 +2（PAB 脚本 0x0C 的 ≥1000 编号用）"
+                                 Text="{Binding SelectedRow.UnitNo, UpdateSourceTrigger=PropertyChanged, ValidatesOnDataErrors=True}" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,16,4">
+                        <TextBlock Text="物品槽" Style="{StaticResource Text.FieldLabel}" Margin="0,0,3,0" />
+                        <TextBlock Text="{Binding SelectedRow.SlotsText}" Width="210" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                   Foreground="{StaticResource Brush.TextDim}" ToolTip="7 个物品/装备槽（1 基道具 id，0=空）" />
+                    </StackPanel>
+                </WrapPanel>
+
+                <!-- 布阵记录表 -->
+                <DataGrid x:Name="ActGrid" Grid.Row="2" ItemsSource="{Binding Rows}"
+                          SelectedItem="{Binding SelectedRow, Mode=TwoWay}"
+                          ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                          ScrollViewer.VerticalScrollBarVisibility="Auto">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="序号" Binding="{Binding NoText}" Width="52" />
+                        <DataGridTextColumn Header="类型" Binding="{Binding TypeText}" Width="150" />
+                        <DataGridTextColumn Header="单位号" Binding="{Binding UnitNo}" Width="62" />
+                        <DataGridTextColumn Header="朝向" Binding="{Binding FacingText}" Width="58" />
+                        <DataGridTextColumn Header="队别" Binding="{Binding TeamText}" Width="62" />
+                        <DataGridTextColumn Header="X" Binding="{Binding X}" Width="46" />
+                        <DataGridTextColumn Header="Y" Binding="{Binding Y}" Width="46" />
+                        <DataGridTextColumn Header="等级" Binding="{Binding Level}" Width="50" />
+                        <DataGridTextColumn Header="动作" Binding="{Binding Action}" Width="50" />
+                        <DataGridTextColumn Header="标志" Binding="{Binding Flag}" Width="50" />
+                        <DataGridTextColumn Header="物品槽（7×u16）" Binding="{Binding SlotsText}" Width="180" />
+                    </DataGrid.Columns>
+                </DataGrid>
+            </Grid>
+        </Border>
+    </Grid>
+</infra:PageBase>

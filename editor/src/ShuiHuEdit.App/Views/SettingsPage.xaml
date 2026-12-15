@@ -1,0 +1,61 @@
+<infra:PageBase x:Class="ShuiHuEdit.App.Views.SettingsPage"
+                xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                xmlns:infra="clr-namespace:ShuiHuEdit.App.Infrastructure">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="24" MaxWidth="860" HorizontalAlignment="Left">
+
+            <Border Style="{StaticResource Card}" Margin="0,0,0,12">
+                <StackPanel>
+                    <TextBlock Text="启动与路径" Style="{StaticResource Text.CardTitle}" />
+                    <Grid Margin="0,4,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="150" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="当前游戏目录" Style="{StaticResource Text.FieldLabel}" />
+                        <TextBlock Grid.Column="1" x:Name="TxtGameDir" Style="{StaticResource Text.Dim}"
+                                   TextWrapping="Wrap" />
+                    </Grid>
+                    <Grid Margin="0,8,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="150" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="配置文件" Style="{StaticResource Text.FieldLabel}" />
+                        <TextBlock Grid.Column="1" x:Name="TxtConfigPath" Style="{StaticResource Text.Dim}"
+                                   TextWrapping="Wrap" />
+                    </Grid>
+                    <TextBlock Text="窗口尺寸、上次游戏目录、主题等会自动保存到上面的 ini（绿色版：留在 exe 同目录）。"
+                               Style="{StaticResource Text.Faint}" Margin="0,8,0,0" TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource Card}" Margin="0,0,0,12">
+                <StackPanel>
+                    <TextBlock Text="行为" Style="{StaticResource Text.CardTitle}" />
+                    <CheckBox x:Name="ChkWatchGame" Content="检测游戏进程并在状态栏提示（非阻塞，不拦截保存）"
+                              Margin="0,2,0,10" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="150" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="主题" Style="{StaticResource Text.FieldLabel}" />
+                        <ComboBox Grid.Column="1" x:Name="CmbTheme" Width="160">
+                            <ComboBoxItem Tag="dark" Content="深色（v1 默认）" />
+                            <ComboBoxItem Tag="system" Content="跟随系统" />
+                            <ComboBoxItem Tag="light" Content="浅色（后续版本）" />
+                        </ComboBox>
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <StackPanel Orientation="Horizontal">
+                <Button Content="保存设置" Style="{StaticResource Button.Accent}" Width="110"
+                        Click="OnSaveClick" Margin="0,0,10,0" />
+                <TextBlock x:Name="TxtSaved" Style="{StaticResource Text.Faint}" VerticalAlignment="Center" />
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</infra:PageBase>

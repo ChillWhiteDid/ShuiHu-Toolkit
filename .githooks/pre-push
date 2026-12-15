@@ -1,0 +1,12 @@
+#!/bin/sh
+# 隐私门禁：推送前扫描全部已跟踪文件（防止 --no-verify 绕过 pre-commit）。
+set -e
+root="$(git rev-parse --show-toplevel)"
+if command -v pwsh >/dev/null 2>&1; then
+  exec pwsh -NoProfile -File "$root/tools/check-privacy.ps1"
+elif command -v powershell.exe >/dev/null 2>&1; then
+  exec powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$root/tools/check-privacy.ps1"
+else
+  echo "check-privacy: 需要 PowerShell（pwsh 或 powershell.exe）" >&2
+  exit 2
+fi
