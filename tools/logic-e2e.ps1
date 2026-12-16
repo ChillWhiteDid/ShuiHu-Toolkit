@@ -2,8 +2,8 @@
   logic-e2e.ps1 - I-02/I-01 逻辑层端到端冒烟测试
 
   流程：启动游戏（跳过片头）→ 标题建角进第一关 → 关闭条件面板 → 打开指令环
-        → 指令环点击「物品管理 / 人物資料」→ 直接发移动/技能命令并断言日志。
-  同时断言 I-01 的 map_load / battle_start / unit_move / unit_skill / input_enqueue 事件。
+        → 指令环点击「物品管理 / 人物資料」→ 直接发移动/技能/道具命令并断言日志。
+  同时断言 I-01 的 map_load / battle_start / unit_move / unit_skill / mp_heal / input_enqueue 事件。
 
   前置：已构建 bin\ShuiHuDDraw.dll 与 bin\shuihu-hook.dll；当前没有 ShuiHu 进程。
   会临时把 bin\shim.ini 的 logic/input 置 1，脚本结束时按原字节恢复 shim.ini，
@@ -195,7 +195,8 @@ try {
     $before = Get-MaxSeq
     $lines = @('button dialog_close', 'wait 700',
                'move 0 6 9', 'waitidle 0 5000', 'unit 0',
-               'skill 0 1 4', 'waitidle 0 5000', 'waitidle all 5000', 'unit 4', 'state')
+               'skill 0 1 4', 'waitidle 0 5000', 'waitidle all 5000', 'unit 4',
+               'useitem 0 0 180', 'wait 1200', 'unit 0', 'state')
     Send-LogicCommands $lines
     [void](Wait-CommandResult -Command 'state' -AfterSeq $before -WaitSec $TimeoutSec)
     $new = @(Get-LogicEvents | Where-Object { [int]$_.seq -gt $before })
@@ -221,6 +222,15 @@ try {
     if (-not ($new | Where-Object { $_.event -eq 'unit_skill' -and $_.actor.name -eq '王進' -and [int]$_.skill_index -eq 1 -and $_.target.name -eq '士兵' })) {
         throw 'I-01 未记录王進使用技能 1 指向士兵的 unit_skill'
     }
+    if (-not ($new | Where-Object { $_.event -eq 'command_result' -and $_.cmd -eq 'useitem' -and [int]$_.ok -eq 1 })) {
+        throw 'useitem 命令未成功'
+    }
+    if (-not ($new | Where-Object { $_.event -eq 'mp_heal' -and $_.name -eq '王進' -and [int]$_.applied -gt 0 -and [int]$_.mp_after -eq [int]$_.mp_max })) {
+        throw 'I-01 未记录王進经 useitem 180 恢复气力的 mp_heal'
+    }
+    if (-not ($new | Where-Object { $_.event -eq 'unit' -and [int]$_.idx -eq 0 -and $null -ne $_.mp -and [int]$_.mp -eq [int]$_.mp_max })) {
+        throw 'I-01 unit 事件未带正确的 mp/mp_max'
+    }
     $all = @(Get-LogicEvents)
     if (-not ($all | Where-Object { $_.event -eq 'map_load' -and $_.map_name -match 'n01' })) {
         throw 'I-01 未记录 N01 的 map_load'
@@ -232,7 +242,7 @@ try {
         throw 'I-01 未记录原始左键 input_enqueue (320,400)'
     }
     Write-Host '[PASS] 直接动作：移动 (6,9)、技能 1 对目标 4 造成 187 伤害、waitidle 收尾'
-    Write-Host '[PASS] I-01 事件：map_load、battle_start、unit_move、unit_skill、input_enqueue'
+    Write-Host '[PASS] I-01 事件：mp_heal（useitem 180）、unit.mp 字段、map_load、battle_start、unit_move、unit_skill、input_enqueue'
 
     Write-Host '[PASS] I-02 逻辑层端到端测试通过'
 }

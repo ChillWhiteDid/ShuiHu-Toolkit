@@ -61,6 +61,8 @@
 #define SH_DEFEAT_RESUME_RVA 0x00011A97u
 #define SH_INPUT_QUEUE_RVA    0x0001FF40u  /* input ring append (0x420290 calls this) */
 #define SH_INPUT_QUEUE_RESUME_RVA 0x0001FF48u
+#define SH_INPUT_ENQUEUE_RVA  0x00020290u  /* input wrapper (ECX=mgr, code) */
+#define SH_INPUT_MGR_GLOBAL_RVA 0x00048900u /* DAT_00448900 = input manager */
 #define SH_MOVE_RVA          0x00006000u  /* player move execution */
 #define SH_MOVE_RESUME_RVA   0x00006005u
 #define SH_CAST_RVA          0x00006150u  /* cast current skill */
@@ -75,6 +77,7 @@
 #define SH_BATTLE_GLOBAL_RVA 0x00047D90u  /* DAT_00447D90 = battle object */
 #define SH_APP_GLOBAL_RVA    0x00047CA0u  /* DAT_00447CA0 = App/game state (map@+0, round@+2) */
 #define SH_SCENE_GLOBAL_RVA  0x00047CA4u  /* DAT_00447CA4 = scene state (0/2/3/4/5/6) */
+#define SH_SCRIPT_GLOBAL_RVA 0x00048198u  /* DAT_00448198 = active PAB script object */
 #define SH_UI_MGR_RVA        0x00048288u  /* DAT_00448288 = root UI manager */
 #define SH_PANEL_MGR_RVA     0x000482B0u  /* DAT_004482B0 = PANEL frame manager */
 #define SH_RING_VTABLE_RVA   0x0003B980u  /* command ring vtable */
@@ -191,14 +194,20 @@ static const unsigned char k_victory_sig[] = {
 static const unsigned char k_defeat_sig[] = {
     0x6A, 0xFF, 0x68, 0x5B, 0x98, 0x43, 0x00, 0x64
 };
-static const unsigned char k_input_enqueue_sig[] = {
+static const unsigned char k_input_queue_sig[] = {
     0x66, 0x8B, 0x41, 0x38, 0x66, 0x3B, 0x41, 0x3A
+};
+static const unsigned char k_input_enqueue_sig[] = {
+    0x8B, 0x44, 0x24, 0x04, 0x89, 0x41, 0x3C, 0xE8
 };
 
 typedef void (__attribute__((thiscall)) *PFN_SELECT_SKILL)(void *unit, unsigned short index);
 typedef int (__attribute__((fastcall)) *PFN_EXEC_CMD)(void *unit);
 typedef void (__attribute__((thiscall)) *PFN_SET_ACTIVE)(void *battle, void *unit);
 typedef void *( __attribute__((thiscall)) *PFN_GET_FRAME)(void *panel, int group, int frame);
+typedef void (__attribute__((thiscall)) *PFN_INPUT_ENQUEUE)(void *mgr, int code);
+typedef int (__attribute__((thiscall)) *PFN_ITEM_EFFECT)(void *target, void *user,
+                                                         short item_id);
 
 static unsigned long next_seq(void)
 {
@@ -625,8 +634,13 @@ static int validate_target(HMODULE exe, char *why, size_t whycap)
         return 0;
     }
     if (memcmp((const unsigned char *)exe + SH_INPUT_QUEUE_RVA,
-               k_input_enqueue_sig, sizeof(k_input_enqueue_sig)) != 0) {
+               k_input_queue_sig, sizeof(k_input_queue_sig)) != 0) {
         snprintf(why, whycap, "FUN_0041ff40 signature mismatch");
+        return 0;
+    }
+    if (memcmp((const unsigned char *)exe + SH_INPUT_ENQUEUE_RVA,
+               k_input_enqueue_sig, sizeof(k_input_enqueue_sig)) != 0) {
+        snprintf(why, whycap, "FUN_00420290 signature mismatch");
         return 0;
     }
     return 1;
@@ -939,6 +953,27 @@ static void *get_app(void)
     return p;
 }
 
+static void *get_script(void)
+{
+    void *p = NULL;
+
+    if (!g_exe_base) return NULL;
+    memcpy(&p, (const unsigned char *)g_exe_base + SH_SCRIPT_GLOBAL_RVA,
+           sizeof(p));
+    if (!p || IsBadReadPtr(p, 0x0C)) return NULL;
+    return p;
+}
+
+static void *get_input_mgr(void)
+{
+    void *p;
+
+    if (!g_exe_base) return NULL;
+    p = (void *)((unsigned char *)g_exe_base + SH_INPUT_MGR_GLOBAL_RVA);
+    if (IsBadReadPtr(p, 0x48)) return NULL;
+    return p;
+}
+
 static unsigned battle_unit_count(void *battle)
 {
     unsigned n;
@@ -1012,11 +1047,13 @@ static void unit_json(char *out, size_t cap, const void *unit)
     json_escape(name_utf8, name_json, sizeof(name_json));
     snprintf(out, cap,
              "{\"ptr\":\"0x%08lX\",\"type\":%d,\"team\":%u,\"level\":%d,"
-             "\"x\":%d,\"y\":%d,\"hp\":%d,\"hp_max\":%d,\"name\":\"%s\"}",
+             "\"x\":%d,\"y\":%d,\"hp\":%d,\"hp_max\":%d,"
+             "\"mp\":%d,\"mp_max\":%d,\"name\":\"%s\"}",
              (unsigned long)(uintptr_t)unit,
              (int)read_u16(unit, 0x24), read_u8(unit, 0x3B),
              read_i16(unit, 0x3C), read_i16(unit, 0x0A), read_i16(unit, 0x0C),
-             read_i16(unit, 0x40), read_i16(unit, 0x42), name_json);
+             read_i16(unit, 0x40), read_i16(unit, 0x42),
+             read_i16(unit, 0x44), read_i16(unit, 0x46), name_json);
 }
 
 static const char *command_label(int id)
@@ -1390,7 +1427,8 @@ static void log_unit_state(void *battle, unsigned idx)
         slots[i] = read_u16(unit, 0xA6 + (unsigned)i * 10);
     snprintf(detail, sizeof(detail),
              "\"idx\":%u,\"ptr\":\"0x%08lX\",\"active\":%d,\"obj_type\":%u,\"type\":%d,"
-             "\"team\":%u,\"level\":%d,\"hp\":%d,\"hp_max\":%d,\"x\":%d,\"y\":%d,"
+             "\"team\":%u,\"level\":%d,\"hp\":%d,\"hp_max\":%d,"
+             "\"mp\":%d,\"mp_max\":%d,\"x\":%d,\"y\":%d,"
              "\"name\":\"%s\",\"skills\":%u,\"sel_skill\":%u,"
              "\"cmd\":%u,\"field_ec\":%u,"
              "\"flags4\":%u,\"flags20\":\"0x%08lX\",\"state\":%u,\"field_3e\":%d,"
@@ -1398,6 +1436,7 @@ static void log_unit_state(void *battle, unsigned idx)
              idx, (unsigned long)(uintptr_t)unit, is_active,
              read_u16(unit, 0x14), (int)read_u16(unit, 0x24), read_u8(unit, 0x3B),
              read_i16(unit, 0x3C), read_i16(unit, 0x40), read_i16(unit, 0x42),
+             read_i16(unit, 0x44), read_i16(unit, 0x46),
              read_i16(unit, 0x0A), read_i16(unit, 0x0C), name_json,
              read_u16(unit, 0x8E), read_u16(unit, 0x92),
              read_u16(unit, 0x123), read_u16(unit, 0xEC),
@@ -1464,6 +1503,26 @@ static void select_skill(void *unit, unsigned short skill_index)
     fn(unit, skill_index);
 }
 
+static int cmd_do_f11(char *detail, size_t cap)
+{
+    void *script = get_script();
+    void *mgr = get_input_mgr();
+    PFN_INPUT_ENQUEUE fn;
+
+    if (!script) {
+        snprintf(detail, cap, "no level loaded");
+        return 0;
+    }
+    if (!mgr) {
+        snprintf(detail, cap, "input manager unavailable");
+        return 0;
+    }
+    fn = (PFN_INPUT_ENQUEUE)((unsigned char *)g_exe_base + SH_INPUT_ENQUEUE_RVA);
+    fn(mgr, 0x145);
+    snprintf(detail, cap, "code=0x145 level=%u", read_u16(script, 0x0A));
+    return 1;
+}
+
 static int cmd_do_select(unsigned ui, char *detail, size_t cap)
 {
     void *battle = get_battle();
@@ -1517,6 +1576,30 @@ static int cmd_do_move(unsigned ui, int x, int y, char *detail, size_t cap)
     write_u32(battle, 0x3E, old_target);
     memcpy((unsigned char *)battle + 4, old_coords, sizeof(old_coords));
     snprintf(detail, cap, "unit=%u x=%d y=%d rc=%d", ui, x, y, rc);
+    return 1;
+}
+
+static int cmd_do_teleport(unsigned ui, int x, int y, char *detail, size_t cap)
+{
+    void *battle = get_battle();
+    void *unit;
+
+    if (!battle) {
+        snprintf(detail, cap, "no battle");
+        return 0;
+    }
+    unit = battle_unit_at(battle, ui);
+    if (!object_is_unit(unit)) {
+        snprintf(detail, cap, "bad unit index %u", ui);
+        return 0;
+    }
+    if (x < 0 || x > 255 || y < 0 || y > 255) {
+        snprintf(detail, cap, "coordinates outside 0..255");
+        return 0;
+    }
+    write_u16(unit, 0x0A, (unsigned)x);
+    write_u16(unit, 0x0C, (unsigned)y);
+    snprintf(detail, cap, "unit=%u x=%d y=%d", ui, x, y);
     return 1;
 }
 
@@ -1633,6 +1716,35 @@ static int cmd_do_item(unsigned ui, int target_idx, int slot,
     return 1;
 }
 
+static int cmd_do_useitem(unsigned user_ui, int target_idx, int item_id,
+                          char *detail, size_t cap)
+{
+    void *battle = get_battle();
+    void *user, *target;
+    PFN_ITEM_EFFECT fn;
+    int rc;
+
+    if (!battle) {
+        snprintf(detail, cap, "no battle");
+        return 0;
+    }
+    user = battle_unit_at(battle, user_ui);
+    target = (target_idx >= 0) ? battle_unit_at(battle, (unsigned)target_idx) : NULL;
+    if (!object_is_unit(user) || !object_is_unit(target)) {
+        snprintf(detail, cap, "bad unit/target index %u/%d", user_ui, target_idx);
+        return 0;
+    }
+    if (item_id < 0 || item_id >= 200) {
+        snprintf(detail, cap, "item %d out of range (0..199)", item_id);
+        return 0;
+    }
+    fn = (PFN_ITEM_EFFECT)((unsigned char *)g_exe_base + SH_ITEM_RVA);
+    rc = fn(target, user, (short)item_id);
+    snprintf(detail, cap, "unit=%u target=%d item=%d rc=%d",
+             user_ui, target_idx, item_id, rc);
+    return 1;
+}
+
 static void log_command_begin(const char *line)
 {
     char esc[1024];
@@ -1673,6 +1785,30 @@ static const SH_BUTTON_ALIAS g_button_aliases[] = {
     {"char_confirm", 380, 422, 0},
     {"char_cancel", 535, 422, 0},
     {"dialog_close", 320, 300, 1},
+    /* Level/town menu (F11 from N01 in the current build); see
+     * FUN_00418A40 / id 0..4,0x0B,0x0A. Centers are 64,40+50*i. */
+    {"shop_hotel", 64, 40, 0},
+    {"shop_weapon", 64, 90, 0},
+    {"shop_blacksmith", 64, 140, 0},
+    {"shop_medicine", 64, 190, 0},
+    {"shop_pawn", 64, 240, 0},
+    {"system_options", 64, 290, 0},
+    {"level_leave", 64, 340, 0},
+    /* Shop submenus. Hotel has 4 entries; the other four shops have 3. */
+    {"hotel_talk", 64, 40, 0},
+    {"hotel_buy", 64, 90, 0},
+    {"hotel_items", 64, 140, 0},
+    {"hotel_leave", 64, 190, 0},
+    {"shop_buy", 64, 40, 0},
+    {"shop_items", 64, 90, 0},
+    {"shop_leave", 64, 140, 0},
+    /* System options window buttons (above coordinates at 2x scale). */
+    {"system_save", 320, 126, 0},
+    {"system_load", 320, 170, 0},
+    {"system_music", 320, 214, 0},
+    {"system_sound", 320, 258, 0},
+    {"system_enemy_action", 320, 302, 0},
+    {"system_exit", 320, 346, 0},
 };
 
 /* Command ring (vtable 0x43b980; setup FUN_00412fc0). Label table at
@@ -1931,6 +2067,11 @@ static void execute_command_line(char *line)
         g_shim_rclick(a, b);
         snprintf(detail, sizeof(detail), "gx=%d gy=%d", a, b);
         log_command_result(cmd, 1, detail);
+    } else if (!_stricmp(cmd, "f11")) {
+        if (cmd_do_f11(detail, sizeof(detail)))
+            log_command_result(cmd, 1, detail);
+        else
+            log_command_result(cmd, 0, detail);
     } else if (!_stricmp(cmd, "button")) {
         char name[64];
         const SH_BUTTON_ALIAS *hit = NULL;
@@ -2121,6 +2262,15 @@ static void execute_command_line(char *line)
             log_command_result(cmd, 0, detail);
         else
             log_command_result(cmd, 1, detail);
+    } else if (!_stricmp(cmd, "teleport")) {
+        if (sscanf(line, "%*63s %d %d %d", &a, &b, &c) != 3) {
+            log_command_result(cmd, 0, "usage: teleport <unit> <x> <y>");
+            return;
+        }
+        if (!cmd_do_teleport((unsigned)a, b, c, detail, sizeof(detail)))
+            log_command_result(cmd, 0, detail);
+        else
+            log_command_result(cmd, 1, detail);
     } else if (!_stricmp(cmd, "attack")) {
         if (sscanf(line, "%*63s %d %d", &a, &b) != 2) {
             log_command_result(cmd, 0, "usage: attack <unit> <target>");
@@ -2145,6 +2295,15 @@ static void execute_command_line(char *line)
             return;
         }
         if (!cmd_do_item((unsigned)a, b, c, detail, sizeof(detail)))
+            log_command_result(cmd, 0, detail);
+        else
+            log_command_result(cmd, 1, detail);
+    } else if (!_stricmp(cmd, "useitem")) {
+        if (sscanf(line, "%*63s %d %d %d", &a, &b, &c) != 3) {
+            log_command_result(cmd, 0, "usage: useitem <user> <target> <itemId>");
+            return;
+        }
+        if (!cmd_do_useitem((unsigned)a, b, c, detail, sizeof(detail)))
             log_command_result(cmd, 0, detail);
         else
             log_command_result(cmd, 1, detail);
@@ -2364,7 +2523,7 @@ __declspec(dllexport) int __cdecl ShuiHuHook_Init(void)
                  "\"i01\":\"hp_apply+hp_heal+mp_heal+input_enqueue+unit_command+"
                  "unit_move+unit_skill+unit_item+map_load+victory+defeat+turn+scene\","
                  "\"events_mask\":%u,\"log_limit_kb\":%lu,"
-                 "\"i02\":\"line-commands+wait+select+button+ring\"",
+                 "\"i02\":\"line-commands+wait+select+button+ring+f11+useitem+teleport+shop-buttons\"",
                  g_event_mask, (unsigned long)(g_log_limit / 1024u));
         log_json_event("hook_installed", installed);
     }

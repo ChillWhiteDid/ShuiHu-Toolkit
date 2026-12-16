@@ -13,7 +13,7 @@
 - [`doc/shim/使用说明.md`](doc/shim/使用说明.md)——面向使用者：安装 / 操作 / 配置 / 常见问题 / 卸载
 - [`doc/shim/中间层说明.md`](doc/shim/中间层说明.md)——运行、实现原理、输入链路、BGM、已知限制、排障等全部细节
 - [`doc/shim/BGM与F11验收证据.md`](doc/shim/BGM与F11验收证据.md)——BGM / F11 的完整取证记录
-- [`doc/shim/逻辑层调试接口.md`](doc/shim/逻辑层调试接口.md)——逻辑层开关、测试命令与 JSONL 日志（I-01 / I-02；含指令环 7 按钮映射）
+- [`doc/shim/逻辑层调试接口.md`](doc/shim/逻辑层调试接口.md)——逻辑层开关、测试命令与 JSONL 日志（I-01 / I-02；含指令环 7 按钮、F11 与店铺/系统菜单别名）
 - [`doc/shim/发布流程.md`](doc/shim/发布流程.md)——打 tag / 打包 / 发 Release 的操作手册（附录含**发版记录**表）
 - [`doc/editor/使用说明.md`](doc/editor/使用说明.md)——**数据编辑器**面向使用者：页面与 PAB 脚本编辑怎么用、备份与恢复、注意事项
 - [`doc/editor/开发说明.md`](doc/editor/开发说明.md)——编辑器实现约定：目录、构建、自检、CLI 表面、页面契约
@@ -213,12 +213,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\start-editor.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\smoke-v1.ps1 -ExpectDump            # 冒烟：默认跳片头，~45s，14/14
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\smoke-v1.ps1 -FullIntro -ExpectDump # 自然片头，~172s，15/15（含 AVI 铺满）
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\logic-e2e.ps1                    # I-01/I-02：逻辑层事件/命令/指令环端到端（需已构建 hook，运行前关闭游戏）
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\logic-ext-e2e.ps1                # I-01/I-02：胜利→scene=4→F11→城镇菜单别名扩展端到端
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\uninstall.ps1                        # 卸载（还原系统 ddraw）
 ```
 
 > 测试脚本默认用**真实右键跳过片头**（`tools\intro-skip.ps1`，~20s 到标题、输入正常）；加 `-FullIntro` 回到自然片头。
 > `tools\autoplay-test.ps1` **已知失效**（PostMessage 点击链路自 `mouse_inject=0` 起不生效，待重写）；第一关证据以 `out\shots\level1-loaded.png` 为准。
-> `tools\logic-e2e.ps1` 走 I-02 逻辑层（`shim.ini logic=1`，临时改写并在结束时按原字节恢复），启动自己的游戏进程并在结束时关闭。
+> `tools\logic-e2e.ps1` 与 `tools\logic-ext-e2e.ps1` 走 I-02 逻辑层（`shim.ini logic=1`，临时改写并在结束时按原字节恢复），启动自己的游戏进程并在结束时关闭。
 
 验收证据：`doc\shim\BGM与F11验收证据.md`（BGM / F11 的实测记录）与 `out\shots\`（15 张关键截图）。
 
@@ -288,6 +289,7 @@ ShuiHu-Toolkit\
 │  ├─ intro-skip.ps1               测试公用：真实右键跳过片头 + 取窗口非黑占比 + 真实鼠标点击
 │  ├─ smoke-v1.ps1                 冒烟验收（默认跳片头；-FullIntro 测自然片头）
 │  ├─ logic-e2e.ps1                I-01/I-02 逻辑层事件 / 命令 / 指令环端到端测试
+│  ├─ logic-ext-e2e.ps1            I-01/I-02 扩展端到端：胜利 / scene=4 / F11 / 城镇菜单
 │  ├─ autoplay-test.ps1            全自动流程验收（⚠ 点击链路失效，待重写）
 │  ├─ observe-copy.ps1             副本运行时间线 + 事件日志（默认跳片头）
 │  ├─ audio-peak.ps1               音频峰值采样（验证 BGM）
