@@ -11,6 +11,9 @@
  *       bridge), logic actions through the player-command executor
  *       (FUN_00409690), current-unit selection, named flow buttons, the
  *       in-battle 7-button command ring and condition/timeout waits.
+ * I-03: optional next-level flow override.  When [shim] logic_flow=1, the
+ *       FUN_00401500 entry stub consults bin\logic-flow.txt (from to) and
+ *       replaces the current PAB B field before the original reads it.
  *
  * Target: ShuiHu.exe (SHA-256 f892318b..., 311,296 bytes, ImageBase 0x400000)
  * Hook points:
@@ -25,6 +28,7 @@
  *   FUN_004117d0 void __thiscall (script*, char *payload)    victory ending
  *   FUN_00411a90 void __thiscall (script*, char *payload)    defeat ending
  *   FUN_0041ff40 void __fastcall (input_mgr*)                input queue append
+ *   FUN_00401500 void __fastcall (App*)                      next-level choice
  *
  * The entry stubs (hp_hook.S) preserve all general registers/flags, call the
  * C logger, execute the overwritten instructions, then resume. Game logic is
@@ -65,6 +69,8 @@
 #define SH_INPUT_ENQUEUE_RVA  0x00020290u  /* input wrapper (ECX=mgr, code) */
 #define SH_FRAME_RVA         0x000129E0u  /* idle/frame update: input poll -> game tick -> UI */
 #define SH_FRAME_RESUME_RVA  0x000129E5u  /* after MOV ECX, 0x448900 */
+#define SH_FLOW_RVA          0x00001500u  /* next-level selection (victory/F11) */
+#define SH_FLOW_RESUME_RVA   0x00001507u  /* after PUSH -1; PUSH 0x00438FE3 */
 #define SH_CHILD_HIT_RVA     0x00014290u  /* thiscall child rect hit test */
 #define SH_INPUT_MGR_GLOBAL_RVA 0x00048900u /* DAT_00448900 = input manager */
 #define SH_MOVE_RVA          0x00006000u  /* player move execution */
@@ -82,6 +88,7 @@
 #define SH_APP_GLOBAL_RVA    0x00047CA0u  /* DAT_00447CA0 = App/game state (map@+0, round@+2) */
 #define SH_SCENE_GLOBAL_RVA  0x00047CA4u  /* DAT_00447CA4 = scene state (0/2/3/4/5/6) */
 #define SH_SCRIPT_GLOBAL_RVA 0x00048198u  /* DAT_00448198 = active PAB script object */
+#define SH_LEVEL_TABLE_RVA   0x000430F0u  /* VA 0x4430F0: char* level slots 0..75 */
 #define SH_UI_MGR_RVA        0x00048288u  /* DAT_00448288 = root UI manager */
 #define SH_PANEL_MGR_RVA     0x000482B0u  /* DAT_004482B0 = PANEL frame manager */
 #define SH_CFG_SCROLL_RVA    0x00047CB0u  /* game.ini SCROLLSPEED */
@@ -110,6 +117,7 @@
 #define SH_CMD_TIMER_ID      0x5A18u
 #define SH_CMD_TIMER_MS      100u
 #define SH_CMD_FILE_NAME     L"logic-commands.txt"
+#define SH_FLOW_FILE_NAME    L"logic-flow.txt"
 
 static HMODULE g_self = NULL;
 static FILE *g_log = NULL;
@@ -122,6 +130,7 @@ static size_t g_log_bytes = 0;
 static size_t g_log_limit = 8u * 1024u * 1024u;
 static unsigned g_event_mask = 0x0Fu;  /* ui|unit|battle|flow; all by default */
 static int g_action_checks = 1;        /* logic_action_checks: turn+range checks */
+static int g_flow_enabled = 0;         /* logic_flow: external next-level table */
 static LONG g_seq = 0;
 static int g_initialized = 0;
 static HMODULE g_exe_base = NULL;
@@ -152,6 +161,7 @@ void *g_victory_resume = NULL;
 void *g_defeat_resume = NULL;
 void *g_input_resume = NULL;
 void *g_frame_resume = NULL;
+void *g_flow_resume = NULL;
 void hp_apply_log(void *unit, int damage);
 void hp_heal_log(void *unit, int amount);
 void mp_heal_log(void *unit, int amount);
@@ -164,6 +174,7 @@ void victory_log(void *script, const void *payload);
 void defeat_log(void *script, const void *payload);
 void input_enqueue_log(void *mgr);
 void frame_tick_log(void);
+void flow_next_log(void *app);
 static int event_enabled(const char *event);
 static void rotate_log_locked(void);
 static void *get_battle(void);
@@ -234,6 +245,9 @@ static const unsigned char k_input_enqueue_sig[] = {
 };
 static const unsigned char k_frame_sig[] = {
     0xB9, 0x00, 0x89, 0x44, 0x00  /* MOV ECX, 0x00448900 */
+};
+static const unsigned char k_flow_sig[] = {
+    0x6A, 0xFF, 0x68, 0xE3, 0x8F, 0x43, 0x00, 0x64
 };
 
 typedef void (__attribute__((thiscall)) *PFN_SELECT_SKILL)(void *unit, unsigned short index);
@@ -347,6 +361,7 @@ static unsigned event_category(const char *event)
     if (!strcmp(event, "map_load") || !strcmp(event, "battle_start") ||
         !strcmp(event, "battle_end") || !strcmp(event, "turn") ||
         !strcmp(event, "scene") ||
+        !strcmp(event, "flow_next") ||
         !strcmp(event, "victory") || !strcmp(event, "defeat"))
         return SH_EV_FLOW;
     return 0;  /* lifecycle and I-02 command events are always logged */
@@ -685,6 +700,11 @@ static int validate_target(HMODULE exe, char *why, size_t whycap)
         snprintf(why, whycap, "FUN_004129e0 signature mismatch");
         return 0;
     }
+    if (memcmp((const unsigned char *)exe + SH_FLOW_RVA,
+               k_flow_sig, sizeof(k_flow_sig)) != 0) {
+        snprintf(why, whycap, "FUN_00401500 signature mismatch");
+        return 0;
+    }
     return 1;
 }
 
@@ -700,6 +720,7 @@ extern void victory_stub(void);
 extern void defeat_stub(void);
 extern void input_enqueue_stub(void);
 extern void frame_stub(void);
+extern void flow_stub(void);
 
 static int install_hp_hook(HMODULE exe, char *why, size_t whycap)
 {
@@ -803,6 +824,9 @@ static int install_event_hooks(HMODULE exe, char *why, size_t whycap)
     if (!install_jump(exe, SH_FRAME_RVA, "frame_tick",
                       (void *)frame_stub, 5, &g_frame_resume,
                       SH_FRAME_RESUME_RVA, why, whycap)) return 0;
+    if (!install_jump(exe, SH_FLOW_RVA, "next_level",
+                      (void *)flow_stub, 7, &g_flow_resume,
+                      SH_FLOW_RESUME_RVA, why, whycap)) return 0;
     return 1;
 }
 
@@ -955,6 +979,14 @@ static void load_event_config(void)
         if (!_stricmp(value, "0") || !_stricmp(value, "off") ||
             !_stricmp(value, "false") || !_stricmp(value, "no")) {
             g_action_checks = 0;
+        }
+    }
+
+    g_flow_enabled = 0;
+    if (read_ini_value("logic_flow", value, sizeof(value)) && value[0]) {
+        if (_stricmp(value, "0") && _stricmp(value, "off") &&
+            _stricmp(value, "false") && _stricmp(value, "no")) {
+            g_flow_enabled = 1;
         }
     }
 }
@@ -1224,6 +1256,115 @@ static void poll_game_state(void)
 __attribute__((used, noinline)) void frame_tick_log(void)
 {
     poll_game_state();
+}
+
+static void flow_level_name(unsigned slot, char *out, size_t cap)
+{
+    unsigned long ptr;
+
+    if (!out || cap == 0) return;
+    out[0] = 0;
+    if (!g_exe_base || slot >= 76) return;
+    ptr = read_u32(g_exe_base, SH_LEVEL_TABLE_RVA + slot * 4u);
+    if (!ptr) return;
+    if (IsBadStringPtrA((LPCSTR)(uintptr_t)ptr, 256)) return;
+    lstrcpynA(out, (LPCSTR)(uintptr_t)ptr, (int)cap);
+}
+
+/* Read bin\logic-flow.txt.  Each non-comment line is "from to" (decimal
+ * level slots, optional "->").  The file is re-read at each transition so a
+ * test can change the table without restarting the game. */
+static int flow_lookup(unsigned source, unsigned *target)
+{
+    wchar_t path[MAX_PATH];
+    FILE *f;
+    char line[256];
+    int first = 1;
+    int found = 0;
+
+    if (!g_bin_dir[0] || !target) return 0;
+    if (wcslen(g_bin_dir) + wcslen(SH_FLOW_FILE_NAME) + 2 >
+        (size_t)MAX_PATH)
+        return 0;
+    lstrcpyW(path, g_bin_dir);
+    lstrcatW(path, L"\\");
+    lstrcatW(path, SH_FLOW_FILE_NAME);
+    f = _wfopen(path, L"rb");
+    if (!f) return 0;
+    while (fgets(line, sizeof(line), f)) {
+        char *p = line;
+        char *end;
+        long from, to;
+
+        if (first) {
+            if ((unsigned char)p[0] == 0xEF &&
+                (unsigned char)p[1] == 0xBB &&
+                (unsigned char)p[2] == 0xBF) p += 3;
+            first = 0;
+        }
+        while (*p == ' ' || *p == '\t') ++p;
+        if (*p == 0 || *p == '#' || *p == ';' ||
+            *p == '\r' || *p == '\n') continue;
+        from = strtol(p, &end, 10);
+        if (end == p) continue;
+        p = end;
+        while (*p == ' ' || *p == '\t') ++p;
+        if (p[0] == '-' && p[1] == '>') {
+            p += 2;
+            while (*p == ' ' || *p == '\t') ++p;
+        }
+        to = strtol(p, &end, 10);
+        if (end == p) continue;
+        if (from < 0 || from > 75 || to < 0 || to > 76) continue;
+        if ((unsigned long)from == (unsigned long)source) {
+            *target = (unsigned)to;
+            found = 1;
+            break;
+        }
+    }
+    fclose(f);
+    return found;
+}
+
+/* Called from the FUN_00401500 entry stub before the function reads
+ * DAT_00448198+0x0A (PAB B = next level slot).  When logic_flow=1 and the
+ * current level has a mapping, replace B in-place; otherwise leave the
+ * original chain untouched. */
+__attribute__((used, noinline)) void flow_next_log(void *app)
+{
+    void *pab = NULL;
+    unsigned long ptr;
+    unsigned source, original_next, next, applied = 0;
+    char detail[1024];
+    char src_name[96], orig_name[96], next_name[96];
+    char src_json[192], orig_json[192], next_json[192];
+
+    if (!g_flow_enabled || !app || !g_exe_base) return;
+    ptr = read_u32(g_exe_base, SH_SCRIPT_GLOBAL_RVA);
+    pab = (void *)(uintptr_t)ptr;
+    if (!pab || IsBadReadPtr(pab, 0x10)) return;
+
+    source = read_u16(app, 0);
+    original_next = read_u16(pab, 10);
+    next = original_next;
+    if (source <= 75 && flow_lookup(source, &next) && next <= 76) {
+        write_u16(pab, 10, next);
+        applied = 1;
+    }
+
+    flow_level_name(source, src_name, sizeof(src_name));
+    flow_level_name(original_next, orig_name, sizeof(orig_name));
+    flow_level_name(next, next_name, sizeof(next_name));
+    json_escape(src_name, src_json, sizeof(src_json));
+    json_escape(orig_name, orig_json, sizeof(orig_json));
+    json_escape(next_name, next_json, sizeof(next_json));
+    snprintf(detail, sizeof(detail),
+             "\"source\":%u,\"source_name\":\"%s\",\"original_next\":%u,"
+             "\"original_next_name\":\"%s\",\"next\":%u,\"next_name\":\"%s\","
+             "\"applied\":%u",
+             source, src_json, original_next, orig_json,
+             next, next_json, applied);
+    log_json_event("flow_next", detail);
 }
 
 void unit_command_log(void *unit, int command_id)
@@ -3212,9 +3353,10 @@ __declspec(dllexport) int __cdecl ShuiHuHook_Init(void)
                  "\"i01\":\"hp_apply+hp_heal+mp_heal+input_enqueue+unit_command+"
                  "unit_move+unit_skill+unit_item+map_load+victory+defeat+turn+scene+frame_poll\","
                  "\"events_mask\":%u,\"log_limit_kb\":%lu,\"action_checks\":%d,"
-                 "\"i02\":\"line-commands+wait+select+button+ring+f11+useitem+teleport+shop-buttons+menu+config+ui\"",
+                 "\"i02\":\"line-commands+wait+select+button+ring+f11+useitem+teleport+shop-buttons+menu+config+ui\","
+                 "\"i03\":\"flow-next\",\"flow_enabled\":%d",
                  g_event_mask, (unsigned long)(g_log_limit / 1024u),
-                 g_action_checks);
+                 g_action_checks, g_flow_enabled);
         log_json_event("hook_installed", installed);
     }
     return 0;

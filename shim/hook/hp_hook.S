@@ -216,3 +216,18 @@ _frame_stub:
     /* original: MOV ECX, 0x00448900 */
     .byte 0xB9, 0x00, 0x89, 0x44, 0x00
     jmp *_g_frame_resume
+
+/* FUN_00401500(App*): select the next level from the current PAB B field. */
+    .globl _flow_stub
+_flow_stub:
+    pushfl
+    pushal
+    movl 24(%esp), %eax
+    pushl %eax
+    call _flow_next_log
+    addl $4, %esp
+    popal
+    popfl
+    /* original: PUSH -1; PUSH 0x00438FE3 */
+    .byte 0x6A, 0xFF, 0x68, 0xE3, 0x8F, 0x43, 0x00
+    jmp *_g_flow_resume
