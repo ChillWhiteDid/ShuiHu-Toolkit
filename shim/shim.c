@@ -80,6 +80,7 @@ static HMODULE g_self_module = NULL;   /* 本 DLL 句柄（IAT 扫描时跳过�
 static void patch_all_modules_gdi(void);
 static int   g_avi_active = 0;    /* 1 = 片头 AVI 模式（320x240x24），画面由 DrawDibDraw 直接画，present 让路 */
 static DWORD g_patch_grp = 1;
+static DWORD g_logic = 0;        /* 1 = load shuihu-hook.dll (logic layer, opt-in) */
 static DWORD g_input = 1;        /* 1 = 把窗口消息翻译成游戏输入事件（输入注入） */
 static DWORD g_click_inject = 1;  /* 1 = 鼠标点击注入事件；0 = 只记录（诊断游戏自身是否处理鼠标） */
 static DWORD g_rclick_inject = 0;  /* 0 = 右键交给游戏自己处理（默认）；1 = shim 额外注入 0xF10D（旧行为，会一次右键两个事件） */
@@ -168,6 +169,9 @@ static void load_config(HMODULE self)
 
     n = GetPrivateProfileStringW(L"shim", L"patch_grp", L"1", buf, 512, ini);
     g_patch_grp = (n > 0 && buf[0] == L'0') ? 0 : 1;
+    /* logic=1: load shuihu-hook.dll from this DLL's directory (logic layer, opt-in). */
+    n = GetPrivateProfileStringW(L"shim", L"logic", L"0", buf, 512, ini);
+    g_logic = (n > 0 && buf[0] == L'1') ? 1 : 0;
     /* rclick_inject：0=交给游戏（默认） / 1=shim 注入且转发（旧，双事件） / 2=吞原生+只注入一条（兜底） */
     n = GetPrivateProfileStringW(L"shim", L"rclick_inject", L"0", buf, 512, ini);
     g_rclick_inject = (n > 0) ? (DWORD)wcstol(buf, NULL, 10) : 0;
@@ -2700,6 +2704,40 @@ static void apply_compat_patches(void)
     shim_log("patch: grp table-end write fixed at %p (0F -> FF)", site);
 }
 
+/* Load the optional logic-layer DLL (shuihu-hook.dll) from this DLL's directory. */
+static void load_logic_hook(HMODULE self)
+{
+    wchar_t dll[MAX_PATH], hook[MAX_PATH];
+    HMODULE h;
+    typedef int (__cdecl *PFN_SHH_INIT)(void);
+    PFN_SHH_INIT init;
+
+    dll[0] = 0;
+    hook[0] = 0;
+    if (!GetModuleFileNameW(self, dll, MAX_PATH)) {
+        shim_log("logic: GetModuleFileNameW failed");
+        return;
+    }
+    { wchar_t *p = wcsrchr(dll, L'\\'); if (p) *p = 0; }
+    lstrcpyW(hook, dll);
+    lstrcatW(hook, L"\\shuihu-hook.dll");
+    h = LoadLibraryW(hook);
+    if (!h) {
+        shim_log("logic: LoadLibrary(shuihu-hook.dll) failed err=%lu",
+                 (unsigned long)GetLastError());
+        return;
+    }
+    init = (PFN_SHH_INIT)(void *)GetProcAddress(h, "ShuiHuHook_Init");
+    if (!init) {
+        shim_log("logic: ShuiHuHook_Init not exported by %p", (void *)h);
+        return;
+    }
+    {
+        int rc = init();
+        shim_log("logic: ShuiHuHook_Init rc=%d (module=%p)", rc, (void *)h);
+    }
+}
+
 /* ============================ DLL 导出 ============================ */
 
 static HMODULE g_system_ddraw = NULL;
@@ -2773,7 +2811,11 @@ BOOL APIENTRY DllMain(HMODULE self, DWORD reason, LPVOID reserved)
         init_surf_vt();
         init_dd_vt();
         init_cf_vt();
-        if (g_whitelisted) { apply_compat_patches(); apply_dpi_awareness(); }
+        if (g_whitelisted) {
+            apply_compat_patches();
+            apply_dpi_awareness();
+            if (g_logic) load_logic_hook(self);
+        }
         shim_log("=== ShuiHu Win11 Layer v%s shim loaded (exe='%s' whitelisted=%d windowed=%lu scale=%lu) ===",
                  SHIM_VERSION, g_exe_name, g_whitelisted, (unsigned long)g_windowed, (unsigned long)g_present_scale);
     } else if (reason == DLL_PROCESS_DETACH) {

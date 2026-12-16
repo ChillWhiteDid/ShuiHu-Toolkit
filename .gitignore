@@ -7,10 +7,12 @@
 
 # ---------- 构建产物（build\*.bat 可重新生成） ----------
 /bin/ShuiHuDDraw.dll
+/bin/shuihu-hook.dll
 /shim/probe/probe.exe
 
 # ---------- 运行时日志与帧导出（dump 每张 900KB，跑一次就有） ----------
 /bin/shim.log
+/bin/logic.jsonl
 /bin/dump/
 
 # ---------- 游戏本体副本：314 MB、第三方版权，只在本地 out\game\ 运行 ----------

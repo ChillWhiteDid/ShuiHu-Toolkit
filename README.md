@@ -17,6 +17,7 @@
 - [`doc/editor/使用说明.md`](doc/editor/使用说明.md)——**数据编辑器**面向使用者：页面与 PAB 脚本编辑怎么用、备份与恢复、注意事项
 - [`doc/editor/开发说明.md`](doc/editor/开发说明.md)——编辑器实现约定：目录、构建、自检、CLI 表面、页面契约
 - [`doc/editor/开发进度.md`](doc/editor/开发进度.md)——编辑器当前状态与全部验收证据
+- [`doc/探索方向.md`](doc/探索方向.md)——未来探索方向与待验证想法（持续补充）
 - [`doc/reverse/README.md`](doc/reverse/README.md)——逆向分析资料索引（分析报告 / 专题 / 证据样本与 SHA-256）
 - [`doc/隐私与提交约束.md`](doc/隐私与提交约束.md)——公共仓库的隐私红线、图片 allowlist、钩子 / CI / 发布门禁
 - 各版本变更说明见 **[GitHub Releases](https://github.com/ChillWhiteDid/ShuiHu-Toolkit/releases)**（仓库内归档于 `dist/RELEASE_NOTES_vX.Y.md`）
