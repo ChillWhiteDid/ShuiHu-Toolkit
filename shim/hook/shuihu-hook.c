@@ -1,8 +1,12 @@
 /*
- * shuihu-hook.c - ShuiHu logic-layer hook (v0.1, I-01 prototype)
+ * shuihu-hook.c - ShuiHu logic-layer hook (v0.2)
  *
  * Loaded by ShuiHuDDraw.dll when bin\shim.ini has [shim] logic=1.
- * First feature: structured JSONL log for actual HP reductions.
+ * I-01: structured JSONL log for actual HP reductions.
+ * I-02: line-based test command file (bin\logic-commands.txt), executed on
+ *       the game thread by a window timer. UI clicks/chars go through the
+ *       shim input bridge; game actions call the same player-command executor
+ *       used by the game UI (FUN_00409690).
  *
  * Target: ShuiHu.exe (SHA-256 f892318b..., 311,296 bytes, ImageBase 0x400000)
  * Hook point: FUN_00404c80 (the unique HP deduction routine)
@@ -18,13 +22,24 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
+#include <wchar.h>
 
-#define SH_HOOK_VERSION "0.1"
+#define SH_HOOK_VERSION "0.2"
 #define SH_TARGET_IMAGE_BASE 0x00400000u
 #define SH_TARGET_FILE_SIZE  311296u
 #define SH_TARGET_TIMESTAMP  0x376DA274u
 #define SH_HP_APPLY_RVA      0x00004C80u
 #define SH_HP_APPLY_RESUME_RVA 0x00004C86u
+#define SH_EXEC_CMD_RVA      0x00009690u  /* player command executor */
+#define SH_SELECT_SKILL_RVA  0x00008A70u  /* select skill by index */
+#define SH_MOVE_RVA          0x00006000u  /* player move execution */
+#define SH_CAST_RVA          0x00006150u  /* cast current skill */
+#define SH_ITEM_RVA          0x00008DC0u  /* apply item effect */
+#define SH_MOVE_TO_RVA       0x00006070u  /* cast at a target cell */
+#define SH_BATTLE_GLOBAL_RVA 0x00047D90u  /* DAT_00447D90 = battle object */
+#define SH_CMD_TIMER_ID      0x5A18u
+#define SH_CMD_TIMER_MS      100u
+#define SH_CMD_FILE_NAME     L"logic-commands.txt"
 
 static HMODULE g_self = NULL;
 static FILE *g_log = NULL;
@@ -32,10 +47,20 @@ static CRITICAL_SECTION g_log_lock;
 static int g_log_lock_ready = 0;
 static LONG g_seq = 0;
 static int g_initialized = 0;
+static HMODULE g_exe_base = NULL;
+static HWND g_game_hwnd = NULL;
+static UINT_PTR g_cmd_timer = 0;
+static int g_cmd_lines_done = 0;
+static int g_cmd_waiting = 0;
+static DWORD g_cmd_wait_until = 0;
+static void (__cdecl *g_shim_click)(int gx, int gy) = NULL;
+static void (__cdecl *g_shim_rclick)(int gx, int gy) = NULL;
+static void (__cdecl *g_shim_char)(int code) = NULL;
 
 /* Referenced by hp_hook.S. */
 void *g_hp_resume = NULL;
 void hp_apply_log(void *unit, int damage);
+static VOID CALLBACK command_timer_proc(HWND hwnd, UINT msg, UINT_PTR id, DWORD time);
 
 static const unsigned char k_hp_apply_sig[] = {
     0x64, 0xA1, 0x00, 0x00, 0x00, 0x00, /* MOV EAX, FS:[0] */
@@ -44,6 +69,28 @@ static const unsigned char k_hp_apply_sig[] = {
     0x50,                               /* PUSH EAX */
     0x66, 0x8B, 0x44, 0x24, 0x10        /* MOV AX, WORD PTR [ESP+0x10] */
 };
+
+static const unsigned char k_exec_cmd_sig[] = {
+    0x56, 0x8B, 0xF1, 0x57, 0x6A, 0x08, 0x8B, 0x4E
+};
+static const unsigned char k_select_skill_sig[] = {
+    0x66, 0x8B, 0x44, 0x24, 0x04, 0x56, 0x8B, 0xF1
+};
+static const unsigned char k_move_sig[] = {
+    0x8B, 0x44, 0x24, 0x04, 0x56, 0x8B, 0xF1, 0x8B
+};
+static const unsigned char k_cast_sig[] = {
+    0x64, 0xA1, 0x00, 0x00, 0x00, 0x00, 0x6A, 0xFF
+};
+static const unsigned char k_item_sig[] = {
+    0x6A, 0xFF, 0x68, 0xE1, 0x96, 0x43, 0x00, 0x64
+};
+static const unsigned char k_move_to_sig[] = {
+    0x8B, 0x54, 0x24, 0x04, 0x56, 0x8D, 0x81, 0x16
+};
+
+typedef void (__attribute__((thiscall)) *PFN_SELECT_SKILL)(void *unit, unsigned short index);
+typedef int (__attribute__((fastcall)) *PFN_EXEC_CMD)(void *unit);
 
 static unsigned long next_seq(void)
 {
@@ -163,6 +210,25 @@ static unsigned read_u16(const void *unit, unsigned offset)
     return (unsigned)v;
 }
 
+static unsigned read_u32(const void *base, unsigned offset)
+{
+    uint32_t v;
+    memcpy(&v, (const unsigned char *)base + offset, sizeof(v));
+    return (unsigned)v;
+}
+
+static void write_u16(void *base, unsigned offset, unsigned value)
+{
+    uint16_t v = (uint16_t)value;
+    memcpy((unsigned char *)base + offset, &v, sizeof(v));
+}
+
+static void write_u32(void *base, unsigned offset, unsigned value)
+{
+    uint32_t v = (uint32_t)value;
+    memcpy((unsigned char *)base + offset, &v, sizeof(v));
+}
+
 /* Called from the entry stub before the original instruction runs. */
 __attribute__((used, noinline)) void hp_apply_log(void *unit, int damage)
 {
@@ -209,7 +275,7 @@ __attribute__((used, noinline)) void hp_apply_log(void *unit, int damage)
 
 static void log_json_event(const char *event, const char *detail)
 {
-    char line[1024];
+    char line[4096];
     char esc[512];
     char utc[40];
     char exe[128];
@@ -319,6 +385,36 @@ static int validate_target(HMODULE exe, char *why, size_t whycap)
         snprintf(why, whycap, "FUN_00404c80 signature mismatch");
         return 0;
     }
+    if (memcmp((const unsigned char *)exe + SH_EXEC_CMD_RVA, k_exec_cmd_sig,
+               sizeof(k_exec_cmd_sig)) != 0) {
+        snprintf(why, whycap, "FUN_00409690 signature mismatch");
+        return 0;
+    }
+    if (memcmp((const unsigned char *)exe + SH_SELECT_SKILL_RVA, k_select_skill_sig,
+               sizeof(k_select_skill_sig)) != 0) {
+        snprintf(why, whycap, "FUN_00408a70 signature mismatch");
+        return 0;
+    }
+    if (memcmp((const unsigned char *)exe + SH_MOVE_RVA, k_move_sig,
+               sizeof(k_move_sig)) != 0) {
+        snprintf(why, whycap, "FUN_00406000 signature mismatch");
+        return 0;
+    }
+    if (memcmp((const unsigned char *)exe + SH_CAST_RVA, k_cast_sig,
+               sizeof(k_cast_sig)) != 0) {
+        snprintf(why, whycap, "FUN_00406150 signature mismatch");
+        return 0;
+    }
+    if (memcmp((const unsigned char *)exe + SH_ITEM_RVA, k_item_sig,
+               sizeof(k_item_sig)) != 0) {
+        snprintf(why, whycap, "FUN_00408dc0 signature mismatch");
+        return 0;
+    }
+    if (memcmp((const unsigned char *)exe + SH_MOVE_TO_RVA, k_move_to_sig,
+               sizeof(k_move_to_sig)) != 0) {
+        snprintf(why, whycap, "FUN_00406070 signature mismatch");
+        return 0;
+    }
     return 1;
 }
 
@@ -374,6 +470,545 @@ static int open_log(void)
     return 1;
 }
 
+/* ===================== I-02 command interface ===================== */
+
+static int dll_dir_w(wchar_t *out, size_t cap)
+{
+    wchar_t path[MAX_PATH];
+    wchar_t *p;
+
+    if (!g_self || !out || cap == 0) return 0;
+    if (!GetModuleFileNameW(g_self, path, MAX_PATH)) return 0;
+    p = wcsrchr(path, L'\\');
+    if (p) *p = 0;
+    if (wcslen(path) + 1 > cap) return 0;
+    lstrcpynW(out, path, (int)cap);
+    return 1;
+}
+
+static int command_file_path(wchar_t *out, size_t cap)
+{
+    wchar_t dir[MAX_PATH];
+
+    if (!dll_dir_w(dir, MAX_PATH)) return 0;
+    if (wcslen(dir) + wcslen(SH_CMD_FILE_NAME) + 2 > cap) return 0;
+    lstrcpyW(out, dir);
+    lstrcatW(out, L"\\");
+    lstrcatW(out, SH_CMD_FILE_NAME);
+    return 1;
+}
+
+static void *get_battle(void)
+{
+    void *p = NULL;
+
+    if (!g_exe_base) return NULL;
+    memcpy(&p, (const unsigned char *)g_exe_base + SH_BATTLE_GLOBAL_RVA, sizeof(p));
+    if (!p || IsBadReadPtr(p, 0x50)) return NULL;
+    return p;
+}
+
+static unsigned battle_unit_count(void *battle)
+{
+    unsigned n;
+    if (!battle || IsBadReadPtr(battle, 0x50)) return 0;
+    n = read_u32(battle, 0x2C);
+    return n > 512 ? 0 : n;
+}
+
+static void *battle_unit_at(void *battle, unsigned idx)
+{
+    unsigned n, array_addr;
+    void *unit = NULL;
+
+    if (!battle || IsBadReadPtr(battle, 0x50)) return NULL;
+    n = read_u32(battle, 0x2C);
+    if (n > 512 || idx >= n) return NULL;
+    array_addr = read_u32(battle, 0x26);
+    if (!array_addr) return NULL;
+    if (IsBadReadPtr((const void *)(uintptr_t)array_addr, n * 4)) return NULL;
+    memcpy(&unit, (const void *)(uintptr_t)(array_addr + idx * 4), sizeof(unit));
+    if (!unit || IsBadReadPtr(unit, 0x134)) return NULL;
+    return unit;
+}
+
+static int battle_active_index(void *battle)
+{
+    unsigned active, n, i;
+    if (!battle || IsBadReadPtr(battle, 0x50)) return -1;
+    active = read_u32(battle, 0x4A);
+    n = battle_unit_count(battle);
+    for (i = 0; i < n; ++i) {
+        if ((unsigned)(uintptr_t)battle_unit_at(battle, i) == active)
+            return (int)i;
+    }
+    return -1;
+}
+
+static void log_battle_state(void)
+{
+    void *battle = get_battle();
+    char detail[512];
+
+    if (!battle) {
+        log_json_event("battle_state", "\"ok\":0,\"reason\":\"no battle\"");
+        return;
+    }
+    snprintf(detail, sizeof(detail),
+             "\"ok\":1,\"battle\":\"0x%08lX\",\"camp\":%u,\"count\":%u,"
+             "\"active\":\"0x%08lX\",\"active_index\":%d,\"target\":\"0x%08lX\"",
+             (unsigned long)(uintptr_t)battle, read_u8(battle, 0x18),
+             battle_unit_count(battle),
+             (unsigned long)read_u32(battle, 0x4A),
+             battle_active_index(battle),
+             (unsigned long)read_u32(battle, 0x3E));
+    log_json_event("battle_state", detail);
+}
+
+static void log_unit_state(void *battle, unsigned idx)
+{
+    void *unit;
+    char name_utf8[192], name_json[384], detail[1200];
+    unsigned slots[7];
+    int active_idx, is_active, i;
+
+    unit = battle_unit_at(battle, idx);
+    if (!unit) {
+        snprintf(detail, sizeof(detail), "\"idx\":%u,\"ok\":0", idx);
+        log_json_event("unit", detail);
+        return;
+    }
+    active_idx = battle_active_index(battle);
+    is_active = (active_idx >= 0 && battle_unit_at(battle, (unsigned)active_idx) == unit);
+    unit_name_utf8(unit, name_utf8, sizeof(name_utf8));
+    json_escape(name_utf8, name_json, sizeof(name_json));
+    for (i = 0; i < 7; ++i)
+        slots[i] = read_u16(unit, 0xA6 + (unsigned)i * 10);
+    snprintf(detail, sizeof(detail),
+             "\"idx\":%u,\"ptr\":\"0x%08lX\",\"active\":%d,\"type\":%d,"
+             "\"team\":%u,\"level\":%d,\"hp\":%d,\"hp_max\":%d,\"x\":%d,\"y\":%d,"
+             "\"name\":\"%s\",\"skills\":%u,\"sel_skill\":%u,"
+             "\"cmd\":%u,\"field_ec\":%u,"
+             "\"slots\":[%u,%u,%u,%u,%u,%u,%u]",
+             idx, (unsigned long)(uintptr_t)unit, is_active,
+             (int)read_u16(unit, 0x24), read_u8(unit, 0x3B),
+             read_i16(unit, 0x3C), read_i16(unit, 0x40), read_i16(unit, 0x42),
+             read_i16(unit, 0x0A), read_i16(unit, 0x0C), name_json,
+             read_u16(unit, 0x8E), read_u16(unit, 0x92),
+             read_u16(unit, 0x123), read_u16(unit, 0xEC),
+             slots[0], slots[1], slots[2], slots[3], slots[4], slots[5], slots[6]);
+    log_json_event("unit", detail);
+}
+
+static int run_executor(void *unit)
+{
+    PFN_EXEC_CMD fn = (PFN_EXEC_CMD)((unsigned char *)g_exe_base + SH_EXEC_CMD_RVA);
+    return fn(unit);
+}
+
+static void select_skill(void *unit, unsigned short skill_index)
+{
+    PFN_SELECT_SKILL fn =
+        (PFN_SELECT_SKILL)((unsigned char *)g_exe_base + SH_SELECT_SKILL_RVA);
+    fn(unit, skill_index);
+}
+
+static int cmd_do_move(unsigned ui, int x, int y, char *detail, size_t cap)
+{
+    void *battle = get_battle();
+    void *unit;
+    unsigned char old_coords[6];
+    uint32_t old_target;
+    uint16_t old_cmd;
+    int rc;
+
+    if (!battle) {
+        snprintf(detail, cap, "no battle");
+        return 0;
+    }
+    unit = battle_unit_at(battle, ui);
+    if (!unit) {
+        snprintf(detail, cap, "bad unit index %u", ui);
+        return 0;
+    }
+    old_target = (uint32_t)read_u32(battle, 0x3E);
+    old_cmd = (uint16_t)read_u16(unit, 0x123);
+    memcpy(old_coords, (unsigned char *)battle + 4, sizeof(old_coords));
+    write_u16(unit, 0x123, 0);
+    write_u32(battle, 0x3E, 0);
+    write_u16(battle, 0x04, (unsigned)(uint16_t)x);
+    write_u16(battle, 0x06, (unsigned)(uint16_t)y);
+    write_u16(battle, 0x08, 0);
+    rc = run_executor(unit);
+    write_u16(unit, 0x123, old_cmd);
+    write_u32(battle, 0x3E, old_target);
+    memcpy((unsigned char *)battle + 4, old_coords, sizeof(old_coords));
+    snprintf(detail, cap, "unit=%u x=%d y=%d rc=%d", ui, x, y, rc);
+    return 1;
+}
+
+static int cmd_do_targeted(unsigned ui, int target_idx, const char *kind,
+                           char *detail, size_t cap)
+{
+    void *battle = get_battle();
+    void *unit, *target;
+    unsigned char old_coords[6];
+    uint32_t old_target;
+    uint16_t old_cmd;
+    int rc;
+
+    if (!battle) {
+        snprintf(detail, cap, "no battle");
+        return 0;
+    }
+    unit = battle_unit_at(battle, ui);
+    if (!unit) {
+        snprintf(detail, cap, "bad unit index %u", ui);
+        return 0;
+    }
+    target = (target_idx >= 0) ? battle_unit_at(battle, (unsigned)target_idx) : NULL;
+    if (!target) {
+        snprintf(detail, cap, "bad target index %d", target_idx);
+        return 0;
+    }
+    old_target = (uint32_t)read_u32(battle, 0x3E);
+    old_cmd = (uint16_t)read_u16(unit, 0x123);
+    memcpy(old_coords, (unsigned char *)battle + 4, sizeof(old_coords));
+    write_u16(unit, 0x123, 1);
+    write_u16(battle, 0x04, (unsigned)(uint16_t)read_i16(target, 0x0A));
+    write_u16(battle, 0x06, (unsigned)(uint16_t)read_i16(target, 0x0C));
+    write_u16(battle, 0x08, (unsigned)(uint16_t)read_i16(target, 0x0E));
+    write_u32(battle, 0x3E, (unsigned)(uintptr_t)target);
+    rc = run_executor(unit);
+    memcpy((unsigned char *)battle + 4, old_coords, sizeof(old_coords));
+    write_u16(unit, 0x123, old_cmd);
+    write_u32(battle, 0x3E, old_target);
+    snprintf(detail, cap, "kind=%s unit=%u target=%d rc=%d", kind, ui, target_idx, rc);
+    return 1;
+}
+
+static int cmd_do_skill(unsigned ui, int skill_idx, int target_idx,
+                        char *detail, size_t cap)
+{
+    void *battle = get_battle();
+    void *unit;
+    unsigned skill_count;
+
+    if (!battle) {
+        snprintf(detail, cap, "no battle");
+        return 0;
+    }
+    unit = battle_unit_at(battle, ui);
+    if (!unit) {
+        snprintf(detail, cap, "bad unit index %u", ui);
+        return 0;
+    }
+    skill_count = read_u16(unit, 0x8E);
+    if (skill_idx < 0 || (unsigned)skill_idx >= skill_count) {
+        snprintf(detail, cap, "skill index %d out of range (%u)", skill_idx, skill_count);
+        return 0;
+    }
+    select_skill(unit, (unsigned short)skill_idx);
+    return cmd_do_targeted(ui, target_idx, "skill", detail, cap);
+}
+
+static int cmd_do_item(unsigned ui, int target_idx, int slot,
+                       char *detail, size_t cap)
+{
+    void *battle = get_battle();
+    void *unit, *target;
+    uint32_t old_target;
+    uint16_t old_cmd, old_slot;
+    unsigned item_id;
+    int rc;
+
+    if (!battle) {
+        snprintf(detail, cap, "no battle");
+        return 0;
+    }
+    unit = battle_unit_at(battle, ui);
+    if (!unit) {
+        snprintf(detail, cap, "bad unit index %u", ui);
+        return 0;
+    }
+    target = (target_idx >= 0) ? battle_unit_at(battle, (unsigned)target_idx) : NULL;
+    if (!target) {
+        snprintf(detail, cap, "bad target index %d", target_idx);
+        return 0;
+    }
+    if (slot < 0 || slot >= 7) {
+        snprintf(detail, cap, "slot %d out of range", slot);
+        return 0;
+    }
+    item_id = read_u16(unit, 0xA6 + (unsigned)slot * 10);
+    if (!item_id) {
+        snprintf(detail, cap, "unit %u slot %d is empty", ui, slot);
+        return 0;
+    }
+    old_target = (uint32_t)read_u32(battle, 0x3E);
+    old_cmd = (uint16_t)read_u16(unit, 0x123);
+    old_slot = (uint16_t)read_u16(unit, 0xEC);
+    write_u16(unit, 0x123, 7);
+    write_u16(unit, 0xEC, (unsigned)slot);
+    write_u32(battle, 0x3E, (unsigned)(uintptr_t)target);
+    rc = run_executor(unit);
+    write_u16(unit, 0x123, old_cmd);
+    write_u16(unit, 0xEC, old_slot);
+    write_u32(battle, 0x3E, old_target);
+    snprintf(detail, cap, "unit=%u target=%d slot=%d item=%u rc=%d",
+             ui, target_idx, slot, item_id, rc);
+    return 1;
+}
+
+static void log_command_begin(const char *line)
+{
+    char esc[1024];
+    char detail[1400];
+
+    json_escape(line, esc, sizeof(esc));
+    snprintf(detail, sizeof(detail), "\"line\":\"%s\"", esc);
+    log_json_event("command", detail);
+}
+
+static void log_command_result(const char *cmd, int ok, const char *detail)
+{
+    char cmd_esc[96];
+    char detail_esc[768];
+    char body[1100];
+
+    json_escape(cmd, cmd_esc, sizeof(cmd_esc));
+    json_escape(detail ? detail : "", detail_esc, sizeof(detail_esc));
+    snprintf(body, sizeof(body), "\"cmd\":\"%s\",\"ok\":%d,\"detail\":\"%s\"",
+             cmd_esc, ok, detail_esc);
+    log_json_event("command_result", body);
+}
+
+static void execute_command_line(char *line)
+{
+    char cmd[64];
+    char detail[512];
+    int a, b, c;
+
+    if (sscanf(line, "%63s", cmd) != 1) return;
+    if (!_stricmp(cmd, "click")) {
+        if (sscanf(line, "%*63s %d %d", &a, &b) != 2) {
+            log_command_result(cmd, 0, "usage: click <gx> <gy>");
+            return;
+        }
+        if (a < 0 || a > 639 || b < 0 || b > 479) {
+            log_command_result(cmd, 0, "coordinates outside 640x480");
+            return;
+        }
+        if (!g_shim_click) {
+            log_command_result(cmd, 0, "shim input bridge unavailable");
+            return;
+        }
+        g_shim_click(a, b);
+        snprintf(detail, sizeof(detail), "gx=%d gy=%d", a, b);
+        log_command_result(cmd, 1, detail);
+    } else if (!_stricmp(cmd, "rclick")) {
+        if (sscanf(line, "%*63s %d %d", &a, &b) != 2) {
+            log_command_result(cmd, 0, "usage: rclick <gx> <gy>");
+            return;
+        }
+        if (a < 0 || a > 639 || b < 0 || b > 479) {
+            log_command_result(cmd, 0, "coordinates outside 640x480");
+            return;
+        }
+        if (!g_shim_rclick) {
+            log_command_result(cmd, 0, "shim input bridge unavailable");
+            return;
+        }
+        g_shim_rclick(a, b);
+        snprintf(detail, sizeof(detail), "gx=%d gy=%d", a, b);
+        log_command_result(cmd, 1, detail);
+    } else if (!_stricmp(cmd, "char")) {
+        if (sscanf(line, "%*63s %d", &a) != 1 || a < 0 || a > 255) {
+            log_command_result(cmd, 0, "usage: char <0..255>");
+            return;
+        }
+        if (!g_shim_char) {
+            log_command_result(cmd, 0, "shim input bridge unavailable");
+            return;
+        }
+        g_shim_char(a);
+        snprintf(detail, sizeof(detail), "code=%d", a);
+        log_command_result(cmd, 1, detail);
+    } else if (!_stricmp(cmd, "wait")) {
+        if (sscanf(line, "%*63s %d", &a) != 1 || a < 0 || a > 600000) {
+            log_command_result(cmd, 0, "usage: wait <0..600000 ms>");
+            return;
+        }
+        g_cmd_waiting = a > 0 ? 1 : 0;
+        g_cmd_wait_until = GetTickCount() + (DWORD)a;
+        snprintf(detail, sizeof(detail), "ms=%d", a);
+        log_command_result(cmd, 1, detail);
+    } else if (!_stricmp(cmd, "state")) {
+        log_battle_state();
+        log_command_result(cmd, 1, "logged battle_state");
+    } else if (!_stricmp(cmd, "unit")) {
+        void *battle = get_battle();
+        if (sscanf(line, "%*63s %d", &a) != 1) {
+            log_command_result(cmd, 0, "usage: unit <index>");
+            return;
+        }
+        if (!battle) {
+            log_command_result(cmd, 0, "no battle");
+            return;
+        }
+        log_unit_state(battle, (unsigned)a);
+        snprintf(detail, sizeof(detail), "index=%d", a);
+        log_command_result(cmd, 1, detail);
+    } else if (!_stricmp(cmd, "units")) {
+        void *battle = get_battle();
+        if (battle) {
+            unsigned n = battle_unit_count(battle), i;
+            log_battle_state();
+            for (i = 0; i < n; ++i) log_unit_state(battle, i);
+            snprintf(detail, sizeof(detail), "count=%u", n);
+            log_command_result(cmd, 1, detail);
+        } else {
+            log_command_result(cmd, 0, "no battle");
+        }
+    } else if (!_stricmp(cmd, "move")) {
+        if (sscanf(line, "%*63s %d %d %d", &a, &b, &c) != 3) {
+            log_command_result(cmd, 0, "usage: move <unit> <x> <y>");
+            return;
+        }
+        if (!cmd_do_move((unsigned)a, b, c, detail, sizeof(detail)))
+            log_command_result(cmd, 0, detail);
+        else
+            log_command_result(cmd, 1, detail);
+    } else if (!_stricmp(cmd, "attack")) {
+        if (sscanf(line, "%*63s %d %d", &a, &b) != 2) {
+            log_command_result(cmd, 0, "usage: attack <unit> <target>");
+            return;
+        }
+        if (!cmd_do_targeted((unsigned)a, b, "attack", detail, sizeof(detail)))
+            log_command_result(cmd, 0, detail);
+        else
+            log_command_result(cmd, 1, detail);
+    } else if (!_stricmp(cmd, "skill")) {
+        if (sscanf(line, "%*63s %d %d %d", &a, &b, &c) != 3) {
+            log_command_result(cmd, 0, "usage: skill <unit> <skillIndex> <target>");
+            return;
+        }
+        if (!cmd_do_skill((unsigned)a, b, c, detail, sizeof(detail)))
+            log_command_result(cmd, 0, detail);
+        else
+            log_command_result(cmd, 1, detail);
+    } else if (!_stricmp(cmd, "item")) {
+        if (sscanf(line, "%*63s %d %d %d", &a, &b, &c) != 3) {
+            log_command_result(cmd, 0, "usage: item <unit> <target> <slot>");
+            return;
+        }
+        if (!cmd_do_item((unsigned)a, b, c, detail, sizeof(detail)))
+            log_command_result(cmd, 0, detail);
+        else
+            log_command_result(cmd, 1, detail);
+    } else {
+        log_command_result(cmd, 0, "unknown command");
+    }
+}
+
+static void process_next_command(void)
+{
+    static char buf[32768];
+    wchar_t path[MAX_PATH];
+    FILE *f;
+    size_t n;
+    char line[512];
+    int total = 0, i;
+    unsigned line_start = 0;
+
+    if (!command_file_path(path, MAX_PATH)) return;
+    f = _wfopen(path, L"rb");
+    if (!f) return;
+    n = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    buf[n] = 0;
+    for (i = 0; i < (int)n; ++i)
+        if (buf[i] == '\n') ++total;
+    if (total < g_cmd_lines_done) g_cmd_lines_done = 0;
+    if (total <= g_cmd_lines_done) return;
+
+    for (i = 0; i < total; ++i) {
+        unsigned line_end = line_start;
+        size_t len;
+        char *p;
+        while (line_end < n && buf[line_end] != '\n') ++line_end;
+        len = line_end - line_start;
+        if (i < g_cmd_lines_done) {
+            line_start = line_end + 1;
+            continue;
+        }
+        g_cmd_lines_done = i + 1;
+        if (len >= sizeof(line)) len = sizeof(line) - 1;
+        memcpy(line, buf + line_start, len);
+        line[len] = 0;
+        line_start = line_end + 1;
+
+        p = line;
+        while (*p == ' ' || *p == '\t' || *p == '\r') ++p;
+        if (p != line) memmove(line, p, strlen(p) + 1);
+        len = strlen(line);
+        while (len > 0 && (line[len - 1] == ' ' || line[len - 1] == '\t' ||
+                           line[len - 1] == '\r'))
+            line[--len] = 0;
+        if (line[0] == 0 || line[0] == '#') continue;
+
+        log_command_begin(line);
+        execute_command_line(line);
+        return;
+    }
+}
+
+static void resolve_shim_api(void)
+{
+    HMODULE shim = GetModuleHandleW(L"ShuiHuDDraw.dll");
+    if (!shim) {
+        log_json_event("command_api", "\"ok\":0,\"reason\":\"shim module not found\"");
+        return;
+    }
+    g_shim_click = (void (__cdecl *)(int, int))(void *)GetProcAddress(shim, "ShuiHushim_InjectClick");
+    g_shim_rclick = (void (__cdecl *)(int, int))(void *)GetProcAddress(shim, "ShuiHushim_InjectRightClick");
+    g_shim_char = (void (__cdecl *)(int))(void *)GetProcAddress(shim, "ShuiHushim_InjectChar");
+    log_json_event("command_api",
+                   (g_shim_click && g_shim_rclick && g_shim_char)
+                       ? "\"ok\":1"
+                       : "\"ok\":0,\"reason\":\"missing shim exports\"");
+}
+
+static VOID CALLBACK command_timer_proc(HWND hwnd, UINT msg, UINT_PTR id, DWORD time)
+{
+    (void)hwnd;
+    (void)msg;
+    (void)id;
+    (void)time;
+    if (!g_initialized) return;
+    if (g_cmd_waiting) {
+        if ((int)(GetTickCount() - g_cmd_wait_until) < 0) return;
+        g_cmd_waiting = 0;
+    }
+    process_next_command();
+}
+
+__declspec(dllexport) void __cdecl ShuiHuHook_OnGameWindow(HWND hwnd)
+{
+    if (!g_initialized || !hwnd) return;
+    if (g_game_hwnd == hwnd && g_cmd_timer) return;
+    if (g_game_hwnd && g_cmd_timer) {
+        KillTimer(g_game_hwnd, SH_CMD_TIMER_ID);
+        g_cmd_timer = 0;
+    }
+    g_game_hwnd = hwnd;
+    g_cmd_timer = SetTimer(hwnd, SH_CMD_TIMER_ID, SH_CMD_TIMER_MS, command_timer_proc);
+    if (g_cmd_timer)
+        log_json_event("command_timer", "\"ok\":1,\"interval_ms\":100");
+    else
+        log_json_event("command_timer", "\"ok\":0,\"reason\":\"SetTimer failed\"");
+}
+
 __declspec(dllexport) int __cdecl ShuiHuHook_Init(void)
 {
     HMODULE exe;
@@ -387,6 +1022,7 @@ __declspec(dllexport) int __cdecl ShuiHuHook_Init(void)
 
     why[0] = 0;
     exe = GetModuleHandleW(NULL);
+    g_exe_base = exe;
     if (!validate_target(exe, why, sizeof(why))) {
         log_install_failed(why);
         return -2;
@@ -397,8 +1033,10 @@ __declspec(dllexport) int __cdecl ShuiHuHook_Init(void)
     }
 
     g_initialized = 1;
+    resolve_shim_api();
     log_json_event("hook_installed",
-                   "\"hook\":\"hp_apply\",\"site\":\"0x404C80\",\"resume\":\"0x404C86\"");
+                   "\"hook\":\"hp_apply\",\"site\":\"0x404C80\",\"resume\":\"0x404C86\","
+                   "\"i02\":\"line-commands\"");
     return 0;
 }
 

@@ -4,7 +4,7 @@
 > 日期：2026-12-15；方法：REA（Ghidra 12.1.4）核实目标函数与字节 + 对照 `ShiJiZhanLue-Toolkit` 的 P2.1 hook 架构 + 既有专题。
 > 分级：`[观察]` 工具/数据直接可见；`[推断]` 由观察组合得出；`[未知]` 缺什么才能定。
 >
-> **2026-12-16 实现进展**：I-01 最小逻辑层原型已落地——`bin\shuihu-hook.dll` 由 `bin\shim.ini` 的 `logic=1` 加载，当前只挂 `FUN_00404c80` 写 HP 扣血 JSONL；其余行为修改尚未实现。实现与验证状态见 `shim\README.md` 与 `doc\探索方向.md` I-01。
+> **2026-12-16 实现进展**：I-01/I-02 调试原型已落地——`bin\shuihu-hook.dll` 由 `bin\shim.ini` 的 `logic=1` 加载，可记录 HP 扣血 JSONL，并通过 `bin\logic-commands.txt` 执行点击/移动/技能/道具等测试命令；行为修改尚未实现。实现与验证状态见 `doc\shim\逻辑层调试接口.md` 与 `doc\探索方向.md`。
 
 ## 0. 结论摘要
 
@@ -25,9 +25,9 @@
 |---|---|---|---|
 | 呈现层 | app-local `bin\ddraw.dll`（世纪战略仓 `shim\proxy\ddraw-proxy.c`） | `bin\ShuiHuDDraw.dll`（`shim\shim.c`，单文件） | 注入通道不同；水浒现通道已稳定 |
 | 注入方式 | Windows 优先加载游戏目录 `ddraw.dll` | HKCU 32 位视图 `CLSID_DirectDraw` → `ShuiHuDDraw.dll`（临时/常驻两种，白名单 exe 名） | 水浒不必改 app-local；COM 劫持已实测可用 |
-| 逻辑层 | `bin\tgs-hook.dll`（世纪战略仓 `shim\hook\*.c`），由代理在 `DllMain` 里 `LoadLibrary` + `TgsHook_Init()` | **v0.1 原型**（I-01）：`bin\shuihu-hook.dll` 由 `logic=1` 时加载，当前只挂 `FUN_00404c80` 写 HP 扣血 JSONL；`DllMain` 另有 `apply_compat_patches()`（改 0x41F6B9 字节）与 `apply_dpi_awareness()` | 加载/导出模式已按世纪战略落地；其余行为修改仍待做 |
+| 逻辑层 | `bin\tgs-hook.dll`（世纪战略仓 `shim\hook\*.c`），由代理在 `DllMain` 里 `LoadLibrary` + `TgsHook_Init()` | **v0.2 调试原型**（I-01/I-02）：`bin\shuihu-hook.dll` 由 `logic=1` 时加载；挂 `FUN_00404c80` 写 HP 扣血 JSONL，并可经 `logic-commands.txt` 执行点击/移动/技能/道具测试命令；`DllMain` 另有 `apply_compat_patches()` 与 `apply_dpi_awareness()` | 加载/导出模式已按世纪战略落地；行为修改仍待做 |
 | 内存改码引擎 | `TgsIatHook` / `TgsInlinePatch`（写前核对 expect 字节）/ `TgsVtableHook` / 自检 | 手写 `VirtualProtect` 改 1 字节（`apply_compat_patches`），无通用引擎 | 可直接移植世纪战略引擎（`tgs-hook.c` 核心） |
-| 目标校验 | 文件名 + ImageBase + TimeDateStamp + SizeOfImage + EntryPoint + 3 处代码签名 + SHA-256；不符只写日志 | `ShuiHuDDraw.dll` 仍仅 exe 白名单；`shuihu-hook.dll` v0.1 校验文件名 + ImageBase + TimeDateStamp + 文件大小 + `0x404C80` 16 B 代码签名（尚无 SHA-256） | 需补：完整 EXE 指纹（SHA-256）；其余补丁点核对 |
+| 目标校验 | 文件名 + ImageBase + TimeDateStamp + SizeOfImage + EntryPoint + 3 处代码签名 + SHA-256；不符只写日志 | `ShuiHuDDraw.dll` 仍仅 exe 白名单；`shuihu-hook.dll` v0.2 校验文件名 + ImageBase + TimeDateStamp + 文件大小 + `0x404C80` 及 I-02 使用的多个函数入口签名（尚无 SHA-256） | 需补：完整 EXE 指纹（SHA-256）；其余补丁点核对 |
 | 热键/配置 | `config\tgs-hotkeys.ini` + 逻辑层 WndProc 叠加 + `TGS_FEATURES` 开关 | `shim.ini`（GetPrivateProfile）+ `shim_wndproc` 已有 F11 跳关 | 配置机制现成；WndProc 子类化先例现成 |
 | 构建 | `build\build-hook.bat`（MinGW i686 gcc，`-shared -static-libgcc --kill-at`） | `build\build-shim.bat` + `build\build-hook.bat`（同一工具链） | 已同构，可直接复用 |
 | 回归 | `tools\hook-smoke.ps1` 正/反向断言；实机进关 | `tools\smoke-v1.ps1`、`autoplay-test.ps1`、`editor-regress.ps1`、`start-game.ps1` | 可照世纪战略补 `hook-smoke.ps1` |

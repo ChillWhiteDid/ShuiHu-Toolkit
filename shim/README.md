@@ -5,7 +5,7 @@
 | 路径 | 说明 |
 |---|---|
 | `shim\shim.c` | `bin\ShuiHuDDraw.dll` 的唯一源码（COM 层 DirectDraw 替身 + 8bpp→32bpp + 窗口子类化 + 输入 + BGM） |
-| `shim\hook\shuihu-hook.c`、`shim\hook\hp_hook.S` | `bin\shuihu-hook.dll` 逻辑层原型（I-01：当前记录 HP 扣血 JSONL；`bin\shim.ini` 的 `logic=1` 时由 shim 加载） |
+| `shim\hook\shuihu-hook.c`、`shim\hook\hp_hook.S` | `bin\shuihu-hook.dll` 逻辑层原型（I-01：记录 HP 扣血 JSONL；I-02：轮询 `logic-commands.txt` 执行测试命令；`bin\shim.ini` 的 `logic=1` 时由 shim 加载） |
 | `shim\probe\probe.c` | DirectDraw 能力探针（`build\build-probe.bat` → `shim\probe\probe.exe`） |
 
 构建：
@@ -16,6 +16,6 @@ build\build-hook.bat      :: -> bin\shuihu-hook.dll（need shim.ini logic=1）
 build\build-probe.bat     :: -> shim\probe\probe.exe
 ```
 
-文档见 `doc\shim\中间层说明.md`（实现原理 / 输入链路 / BGM / 排障）与 `doc\shim\BGM与F11验收证据.md`。
+文档见 `doc\shim\中间层说明.md`（实现原理 / 输入链路 / BGM / 排障）、`doc\shim\BGM与F11验收证据.md`；逻辑层见 `doc\shim\逻辑层调试接口.md`。
 
 > **本目录不在编辑器任务范围内**：编辑器（`editor\`）与中间层（`shim\`）两条线互不依赖。逻辑层（`shim\hook\`）是中间层的可选组件，由 `shim.c` 的 `[shim] logic` 开关按需加载；除这个加载入口外，不改变中间层的呈现/输入逻辑。逻辑日志写入 `bin\logic.jsonl`（运行产物，不入库）。

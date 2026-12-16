@@ -81,6 +81,7 @@ static void patch_all_modules_gdi(void);
 static int   g_avi_active = 0;    /* 1 = 片头 AVI 模式（320x240x24），画面由 DrawDibDraw 直接画，present 让路 */
 static DWORD g_patch_grp = 1;
 static DWORD g_logic = 0;        /* 1 = load shuihu-hook.dll (logic layer, opt-in) */
+static void (*g_hook_on_window)(HWND) = NULL;  /* logic layer window callback */
 static DWORD g_input = 1;        /* 1 = 把窗口消息翻译成游戏输入事件（输入注入） */
 static DWORD g_click_inject = 1;  /* 1 = 鼠标点击注入事件；0 = 只记录（诊断游戏自身是否处理鼠标） */
 static DWORD g_rclick_inject = 0;  /* 0 = 右键交给游戏自己处理（默认）；1 = shim 额外注入 0xF10D（旧行为，会一次右键两个事件） */
@@ -1528,6 +1529,7 @@ static void install_window(HWND hwnd)
     }
 
     if (!g_in_ready && (g_input || g_skip_intro)) { input_init(); SetTimer(hwnd, 0x5A17, 500, NULL); }
+    if (g_hook_on_window) g_hook_on_window(hwnd);
     /* 主线程 EIP 采样（诊断卡死用） */
     if (g_watchdog && g_main_tid == 0) {
         g_main_tid = GetCurrentThreadId();
@@ -2618,6 +2620,27 @@ static void input_enqueue(DWORD code)
         : "eax", "ecx", "edx", "memory");
 }
 
+/* 逻辑层（shuihu-hook.dll）的输入桥：全部在游戏线程调用。 */
+SHIM_EXPORT void __cdecl ShuiHushim_InjectClick(int gx, int gy)
+{
+    if (!g_in_ready) return;
+    input_set_cursor(gx, gy);
+    input_enqueue(0xF10Cu);
+}
+
+SHIM_EXPORT void __cdecl ShuiHushim_InjectChar(int code)
+{
+    if (!g_in_ready) return;
+    input_enqueue((DWORD)(code & 0xFF));
+}
+
+SHIM_EXPORT void __cdecl ShuiHushim_InjectRightClick(int gx, int gy)
+{
+    if (!g_in_ready) return;
+    input_set_cursor(gx, gy);
+    input_enqueue(0xF10Du);
+}
+
 /* 由窗口消息换算游戏坐标（除以显示缩放） */
 static void input_from_lparam(HWND h, LPARAM lp, int *outX, int *outY)
 {
@@ -2735,6 +2758,13 @@ static void load_logic_hook(HMODULE self)
     {
         int rc = init();
         shim_log("logic: ShuiHuHook_Init rc=%d (module=%p)", rc, (void *)h);
+        if (rc == 0) {
+            g_hook_on_window = (void (*)(HWND))(void *)GetProcAddress(h, "ShuiHuHook_OnGameWindow");
+            if (!g_hook_on_window)
+                shim_log("logic: ShuiHuHook_OnGameWindow not exported");
+            else if (g_hwnd)
+                g_hook_on_window(g_hwnd);
+        }
     }
 }
 

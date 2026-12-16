@@ -13,6 +13,7 @@
 # ---------- 运行时日志与帧导出（dump 每张 900KB，跑一次就有） ----------
 /bin/shim.log
 /bin/logic.jsonl
+/bin/logic-commands.txt
 /bin/dump/
 
 # ---------- 游戏本体副本：314 MB、第三方版权，只在本地 out\game\ 运行 ----------

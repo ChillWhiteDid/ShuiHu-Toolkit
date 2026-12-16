@@ -13,6 +13,7 @@
 - [`doc/shim/使用说明.md`](doc/shim/使用说明.md)——面向使用者：安装 / 操作 / 配置 / 常见问题 / 卸载
 - [`doc/shim/中间层说明.md`](doc/shim/中间层说明.md)——运行、实现原理、输入链路、BGM、已知限制、排障等全部细节
 - [`doc/shim/BGM与F11验收证据.md`](doc/shim/BGM与F11验收证据.md)——BGM / F11 的完整取证记录
+- [`doc/shim/逻辑层调试接口.md`](doc/shim/逻辑层调试接口.md)——逻辑层开关、测试命令与 JSONL 日志（I-01 / I-02 原型）
 - [`doc/shim/发布流程.md`](doc/shim/发布流程.md)——打 tag / 打包 / 发 Release 的操作手册（附录含**发版记录**表）
 - [`doc/editor/使用说明.md`](doc/editor/使用说明.md)——**数据编辑器**面向使用者：页面与 PAB 脚本编辑怎么用、备份与恢复、注意事项
 - [`doc/editor/开发说明.md`](doc/editor/开发说明.md)——编辑器实现约定：目录、构建、自检、CLI 表面、页面契约
