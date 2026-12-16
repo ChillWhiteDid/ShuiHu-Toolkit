@@ -5,7 +5,7 @@
 | 路径 | 说明 |
 |---|---|
 | `shim\shim.c` | `bin\ShuiHuDDraw.dll` 的唯一源码（COM 层 DirectDraw 替身 + 8bpp→32bpp + 窗口子类化 + 输入 + BGM） |
-| `shim\hook\shuihu-hook.c`、`shim\hook\hp_hook.S` | `bin\shuihu-hook.dll` 逻辑层原型（I-01：记录 HP 扣血 JSONL；I-02：轮询 `logic-commands.txt` 执行测试命令；`bin\shim.ini` 的 `logic=1` 时由 shim 加载） |
+| `shim\hook\shuihu-hook.c`、`shim\hook\hp_hook.S` | `bin\shuihu-hook.dll` 逻辑层原型（I-01：记录 HP 扣血 JSONL；I-02：轮询 `logic-commands.txt` 执行测试命令，含动作/等待条件/选中/按钮别名；`bin\shim.ini` 的 `logic=1` 时由 shim 加载） |
 | `shim\probe\probe.c` | DirectDraw 能力探针（`build\build-probe.bat` → `shim\probe\probe.exe`） |
 
 构建：
