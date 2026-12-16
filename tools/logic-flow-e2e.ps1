@@ -1,34 +1,44 @@
 ﻿<#
-  logic-flow-e2e.ps1 - I-03 最小流程接管测试（在关卡 1 与关卡 2 之间插入关卡）
+  logic-flow-e2e.ps1 - I-03 最小流程接管测试
 
-  流程：启动游戏（跳过片头）→ 新游戏进 N01（槽 0）
-        → 临时启用 logic_flow=1 并写 bin\logic-flow.txt：
-              0 4   (N01 → ACT2-2)
-              4 1   (ACT2-2 → N-ADD01)
-        → teleport 王母到 N01 撤离区 → 走原版胜利流程
-        → 断言 flow_next(source=0, original=1, next=4, applied=1)
-        → 断言 map_load act2-2（插入的关卡）
-        → 用右键（button dialog_close）翻页 ACT2-2 对白/结局屏
-        → 断言 flow_next(source=4, original=5, next=1, applied=1)
+  默认（插入现成关卡）：
+    0 4 / 4 1，把 ACT2-2（槽 4）插在 N01（槽 0）与 N-ADD01（槽 1）之间。
+  加 -CustomLevel（空槽新关）：
+    0 2 / 2 1，槽 2 原为空槽；把 ACT5-1A 拷成 insert1.MAP/.ACT/.PAB，
+    用 bin\logic-levels.txt 覆盖关卡表槽 2，再验证加载新名并回到 N-ADD01。
+  加 -Expand（>76 扩表）：
+    0 76 / 76 1，logic_level_max=127；同样用 ACT5-1A 拷出的 insert1，
+    槽 76 指向新名，验证 76 号关卡能加载并回到 N-ADD01。
+
+  流程：启动游戏（跳过片头）→ 新游戏进 N01 → teleport 王母到胜利区 → 走原版胜利
+        → 断言 flow_next(source=0, original=1, next=插入槽号, applied=1)
+        → 断言 map_load <插入关卡名>
+        → 用右键（button dialog_close）翻页纯剧情关对白
+        → 断言 flow_next(source=插入槽号, original=<拷贝 PAB 的 B>, next=1, applied=1)
         → 断言 map_load n-add01（原第二关）
 
   注意：
     - 只接管 FUN_00401500 的下一关选择；原版 PAB B 链作为回退。
     - F11 也走 FUN_00401500；测试期间不要按 F11。
-    - ACT2-2 是现成的纯剧情关（1 段、N1=64），加载后从 N1 对白开始，故用它验证插入。
+    - 默认插入的 ACT2-2 与 -CustomLevel/-Expand 拷贝的 ACT5-1A 都是纯剧情关（加载后从 N1 对白开始）。
     - 纯剧情关的 PAB 对白框由右键（0xF10D）或计时器翻页；左键点击不推进。
+    - -CustomLevel/-Expand 需要 logic_levels=1（-Expand 另设 logic_level_max=127）；会临时复制关卡文件并在结束时恢复/删除。
     - teleport 是仅用于测试的绕过动作；victory 仍由游戏自己的 PAB 条件触发。
 
   前置：已构建 bin\shuihu-hook.dll；没有 ShuiHu 进程。
-  会临时设置 bin\shim.ini 的 logic/input/logic_flow=1，并写入临时流程表；
-  结束时恢复原 shim.ini 和原流程表（原本不存在则删除），并结束自己启动的游戏。
+  会临时设置 bin\shim.ini 的 logic/input/logic_flow（以及 -CustomLevel/-Expand 时的 logic_levels 与 logic_level_max）
+  并写临时流程表/关卡表；结束时恢复原 shim.ini 和临时文件。
 
   用法：
     powershell -NoProfile -ExecutionPolicy Bypass -File tools\logic-flow-e2e.ps1
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools\logic-flow-e2e.ps1 -CustomLevel
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools\logic-flow-e2e.ps1 -Expand
 #>
 [CmdletBinding()]
 param(
-    [int]$TimeoutSec = 240
+    [int]$TimeoutSec = 240,
+    [switch]$CustomLevel,
+    [switch]$Expand
 )
 
 $ErrorActionPreference = 'Stop'
@@ -41,6 +51,8 @@ $logFile = Join-Path $bin 'logic.jsonl'
 $shimLog = Join-Path $bin 'shim.log'
 $sessionFile = Join-Path $bin 'session.json'
 $flowFile = Join-Path $bin 'logic-flow.txt'
+$levelsFile = Join-Path $bin 'logic-levels.txt'
+$mapDir = Join-Path $root 'out\game\Map'
 
 function Get-LogicEvents {
     if (-not (Test-Path -LiteralPath $logFile)) { return @() }
@@ -147,6 +159,16 @@ function Set-ShimKey([string]$key, [string]$value) {
 $originalIni = $null
 $flowExisted = $false
 $originalFlow = $null
+$levelsExisted = $false
+$originalLevels = $null
+$insertPaths = @()
+$insertOriginal = @()
+$insertExisted = @()
+$insertSlot = 4
+$insertName = 'act2-2'
+$insertOrigNext = 5
+$isCustom = $false
+$levelMax = 76
 $gamePid = 0
 $exitCode = 0
 
@@ -163,10 +185,43 @@ try {
     $flowExisted = Test-Path -LiteralPath $flowFile
     if ($flowExisted) { $originalFlow = [IO.File]::ReadAllBytes($flowFile) }
 
+    if ($Expand) {
+        $isCustom = $true
+        $levelMax = 127
+        $insertSlot = 76
+        $insertName = 'insert1'
+        $insertOrigNext = 17
+    } elseif ($CustomLevel) {
+        $isCustom = $true
+        $insertSlot = 2
+        $insertName = 'insert1'
+        $insertOrigNext = 17
+    }
     Set-ShimKey 'logic' '1'
     Set-ShimKey 'input' '1'
     Set-ShimKey 'logic_flow' '1'
-    [IO.File]::WriteAllText($flowFile, "# I-03 prototype: N01(0) -> ACT2-2(4) -> N-ADD01(1)`r`n0 4`r`n4 1`r`n", [Text.Encoding]::ASCII)
+    if ($isCustom) { Set-ShimKey 'logic_levels' '1' } else { Set-ShimKey 'logic_levels' '0' }
+    Set-ShimKey 'logic_level_max' ([string]$levelMax)
+    $flowHeader = '# I-03: N01(0) -> ' + $insertName + '(' + $insertSlot + ') -> N-ADD01(1)'
+    $flowText = $flowHeader + "`r`n0 $insertSlot`r`n$insertSlot 1`r`n"
+    [IO.File]::WriteAllText($flowFile, $flowText, [Text.Encoding]::ASCII)
+    if ($isCustom) {
+        $levelsExisted = Test-Path -LiteralPath $levelsFile
+        if ($levelsExisted) { $originalLevels = [IO.File]::ReadAllBytes($levelsFile) }
+        $levelsText = '# I-03 level-table test: slot ' + $insertSlot + ' -> map\' + $insertName +
+            "`r`n" + $insertSlot + ' map\' + $insertName + "`r`n"
+        [IO.File]::WriteAllText($levelsFile, $levelsText, [Text.Encoding]::ASCII)
+        foreach ($ext in @('MAP', 'ACT', 'PAB')) {
+            $src = Join-Path $mapDir ('ACT5-1A.' + $ext)
+            $dst = Join-Path $mapDir ('insert1.' + $ext)
+            if (-not (Test-Path -LiteralPath $src)) { throw ('缺少源关卡文件: ' + $src) }
+            $insertPaths += $dst
+            $existed = Test-Path -LiteralPath $dst
+            $insertExisted += $existed
+            if ($existed) { $insertOriginal += [IO.File]::ReadAllBytes($dst) } else { $insertOriginal += $null }
+            Copy-Item -LiteralPath $src -Destination $dst -Force
+        }
+    }
     Remove-Item -LiteralPath $cmdFile -Force -ErrorAction SilentlyContinue
 
     $startOut = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'tools\start-game.ps1') 2>&1
@@ -198,8 +253,18 @@ try {
     }
     if (-not $installed) { throw 'logic 层未安装（检查 shim.ini logic=1 与 hook DLL）' }
     if ($installed.i03 -notmatch 'flow-next') { throw 'hook_installed 未声明 i03=flow-next' }
+    if ($installed.i03 -notmatch 'level-table') { throw 'hook_installed 未声明 i03=level-table' }
     if ([int]$installed.flow_enabled -ne 1) { throw ('logic_flow 未启用: ' + $installed.flow_enabled) }
-    Write-Host '[PASS] hook 已安装，i03=flow-next，flow_enabled=1'
+    if ($isCustom) {
+        if ([int]$installed.level_overrides -ne 1) { throw ('level_overrides 应为 1: ' + $installed.level_overrides) }
+    } else {
+        if ([int]$installed.level_overrides -ne 0) { throw ('level_overrides 应为 0: ' + $installed.level_overrides) }
+    }
+    if ([int]$installed.level_limit -ne $levelMax) { throw ('level_limit 不符: ' + $installed.level_limit) }
+    $expandedExpected = if ($Expand) { 1 } else { 0 }
+    if ([int]$installed.level_expanded -ne $expandedExpected) { throw ('level_expanded 不符: ' + $installed.level_expanded) }
+    Write-Host ('[PASS] hook 已安装，i03=' + $installed.i03 + '，level_overrides=' + $installed.level_overrides +
+        '，level_limit=' + $installed.level_limit + '，level_expanded=' + $installed.level_expanded)
 
     # 标题 → 新游戏 → 建角确定 → 对白/条件面板。
     $before = Get-MaxSeq
@@ -260,43 +325,47 @@ try {
     Write-Host '[PASS] N01 胜利结局屏 scene=4'
 
     $flow0 = Wait-LogicEvent -Name 'flow_next' -AfterSeq ([int]$sceneEv.seq) -WaitSec 30 -Filter { param($e) [int]$e.source -eq 0 }
-    if ([int]$flow0.original_next -ne 1 -or [int]$flow0.next -ne 4 -or [int]$flow0.applied -ne 1) {
+    $tableName = 'map\' + $insertName
+    if ([int]$flow0.original_next -ne 1 -or [int]$flow0.next -ne $insertSlot -or [int]$flow0.applied -ne 1) {
         throw ('N01 flow_next 不符: ' + ($flow0 | ConvertTo-Json -Compress))
     }
-    Write-Host '[PASS] flow_next：N01(0) → ACT2-2(4)（原 B=1 被覆盖）'
+    if ($flow0.next_name -ne $tableName) { throw ('N01 下一关名不符: ' + $flow0.next_name) }
+    Write-Host ('[PASS] flow_next：N01(0) → ' + $insertName + '(' + $insertSlot + ')（原 B=1 被覆盖）')
 
-    $map4 = Wait-LogicEvent -Name 'map_load' -AfterSeq ([int]$flow0.seq) -WaitSec 30 -Filter { param($e) $e.map_name -match 'act2-2' }
-    Write-Host '[PASS] map_load act2-2（插入关卡生效）'
+    $mapInsert = Wait-LogicEvent -Name 'map_load' -AfterSeq ([int]$flow0.seq) -WaitSec 30
+    if ($mapInsert.map_name -ne $tableName) { throw ('插入关卡的 map_load 不符: ' + $mapInsert.map_name) }
+    Write-Host ('[PASS] map_load ' + $insertName + '（插入关卡生效）')
 
-    # ACT2-2 是剧情关；文本框按右键翻页（FUN_0041AE80 检查 0xF10D），
+    # 插入关卡是纯剧情关；文本框按右键翻页（FUN_0041AE80 检查 0xF10D），
     # 这里用 dialog_close（右击文本框内）推进对白，等它按外部映射走到第二关。
-    $flow4 = $null
-    $map4Seq = [int]$map4.seq
+    $flowInsert = $null
+    $mapInsertSeq = [int]$mapInsert.seq
     $deadline = (Get-Date).AddSeconds(60)
     $nextClick = Get-Date
     do {
         foreach ($e in @(Get-LogicEvents)) {
-            if ([int]$e.seq -gt $map4Seq -and $e.event -eq 'flow_next' -and [int]$e.source -eq 4) {
-                $flow4 = $e
+            if ([int]$e.seq -gt $mapInsertSeq -and $e.event -eq 'flow_next' -and [int]$e.source -eq $insertSlot) {
+                $flowInsert = $e
                 break
             }
         }
-        if ($flow4) { break }
+        if ($flowInsert) { break }
         if ((Get-Date) -ge $nextClick) {
             Send-LogicCommands @('button dialog_close', 'wait 700')
             $nextClick = (Get-Date).AddMilliseconds(800)
         }
         Start-Sleep -Milliseconds 200
     } while ((Get-Date) -lt $deadline)
-    if (-not $flow4) { throw '等待 ACT2-2 的 flow_next 超时' }
-    if ([int]$flow4.original_next -ne 5 -or [int]$flow4.next -ne 1 -or [int]$flow4.applied -ne 1) {
-        throw ('ACT2-2 flow_next 不符: ' + ($flow4 | ConvertTo-Json -Compress))
+    if (-not $flowInsert) { throw ('等待 ' + $insertName + ' 的 flow_next 超时') }
+    if ([int]$flowInsert.original_next -ne $insertOrigNext -or [int]$flowInsert.next -ne 1 -or [int]$flowInsert.applied -ne 1) {
+        throw ($insertName + ' flow_next 不符: ' + ($flowInsert | ConvertTo-Json -Compress))
     }
-    Write-Host '[PASS] flow_next：ACT2-2(4) → N-ADD01(1)（原 B=5 被覆盖）'
+    if ($flowInsert.next_name -ne 'map\n-add01') { throw ('下一关名不符: ' + $flowInsert.next_name) }
+    Write-Host ('[PASS] flow_next：' + $insertName + '(' + $insertSlot + ') → N-ADD01(1)（原 B=' + $insertOrigNext + ' 被覆盖）')
 
-    $map1 = Wait-LogicEvent -Name 'map_load' -AfterSeq ([int]$flow4.seq) -WaitSec 30 -Filter { param($e) $e.map_name -match 'n-add01' }
+    $map1 = Wait-LogicEvent -Name 'map_load' -AfterSeq ([int]$flowInsert.seq) -WaitSec 30 -Filter { param($e) $e.map_name -match 'n-add01' }
     Write-Host '[PASS] map_load n-add01（第二关恢复）'
-    Write-Host '[PASS] I-03 最小流程接管测试通过：N01 → ACT2-2 → N-ADD01'
+    Write-Host ('[PASS] I-03 最小流程接管测试通过：N01 → ' + $insertName + ' → N-ADD01')
 }
 catch {
     $exitCode = 1
@@ -320,6 +389,20 @@ finally {
         try { [IO.File]::WriteAllBytes($flowFile, $originalFlow) } catch { }
     } else {
         Remove-Item -LiteralPath $flowFile -Force -ErrorAction SilentlyContinue
+    }
+    if ($isCustom) {
+        if ($levelsExisted) {
+            try { [IO.File]::WriteAllBytes($levelsFile, $originalLevels) } catch { }
+        } else {
+            Remove-Item -LiteralPath $levelsFile -Force -ErrorAction SilentlyContinue
+        }
+        for ($i = 0; $i -lt $insertPaths.Count; $i++) {
+            if ($insertExisted[$i]) {
+                try { [IO.File]::WriteAllBytes($insertPaths[$i], $insertOriginal[$i]) } catch { }
+            } else {
+                Remove-Item -LiteralPath $insertPaths[$i] -Force -ErrorAction SilentlyContinue
+            }
+        }
     }
     if ($null -ne $originalIni) {
         try { [IO.File]::WriteAllBytes($ini, $originalIni) } catch { }

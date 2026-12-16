@@ -118,6 +118,10 @@
 #define SH_CMD_TIMER_MS      100u
 #define SH_CMD_FILE_NAME     L"logic-commands.txt"
 #define SH_FLOW_FILE_NAME    L"logic-flow.txt"
+#define SH_LEVELS_FILE_NAME  L"logic-levels.txt"
+#define SH_LEVEL_NAME_MAX    96u
+#define SH_LEVEL_SLOTS_ORIG  76u
+#define SH_LEVEL_LIMIT_MAX   127u
 
 static HMODULE g_self = NULL;
 static FILE *g_log = NULL;
@@ -131,6 +135,13 @@ static size_t g_log_limit = 8u * 1024u * 1024u;
 static unsigned g_event_mask = 0x0Fu;  /* ui|unit|battle|flow; all by default */
 static int g_action_checks = 1;        /* logic_action_checks: turn+range checks */
 static int g_flow_enabled = 0;         /* logic_flow: external next-level table */
+static int g_levels_enabled = 0;       /* logic_levels: override level table names */
+static int g_level_override_count = 0;
+static int g_level_limit = SH_LEVEL_SLOTS_ORIG;
+static int g_level_expanded = 0;
+static char g_level_override_names[SH_LEVEL_LIMIT_MAX][SH_LEVEL_NAME_MAX];
+static char *g_level_table[SH_LEVEL_LIMIT_MAX];
+static char g_empty_level_name[1] = "";
 static LONG g_seq = 0;
 static int g_initialized = 0;
 static HMODULE g_exe_base = NULL;
@@ -989,6 +1000,28 @@ static void load_event_config(void)
             g_flow_enabled = 1;
         }
     }
+
+    g_levels_enabled = 0;
+    if (read_ini_value("logic_levels", value, sizeof(value)) && value[0]) {
+        if (_stricmp(value, "0") && _stricmp(value, "off") &&
+            _stricmp(value, "false") && _stricmp(value, "no")) {
+            g_levels_enabled = 1;
+        }
+    }
+
+    g_level_limit = SH_LEVEL_SLOTS_ORIG;
+    if (read_ini_value("logic_level_max", value, sizeof(value)) && value[0]) {
+        char *end = NULL;
+        long requested = strtol(value, &end, 10);
+        if (end != value) {
+            if (requested < (long)SH_LEVEL_SLOTS_ORIG)
+                requested = SH_LEVEL_SLOTS_ORIG;
+            if (requested > (long)SH_LEVEL_LIMIT_MAX)
+                requested = SH_LEVEL_LIMIT_MAX;
+            g_level_limit = (int)requested;
+        }
+    }
+    if (!g_levels_enabled) g_level_limit = SH_LEVEL_SLOTS_ORIG;
 }
 
 /* ===================== I-02 command interface ===================== */
@@ -1258,14 +1291,181 @@ __attribute__((used, noinline)) void frame_tick_log(void)
     poll_game_state();
 }
 
+static int bin_file_path(const wchar_t *name, wchar_t *out, size_t cap)
+{
+    if (!g_bin_dir[0] || !name || !out || cap == 0) return 0;
+    if (wcslen(g_bin_dir) + wcslen(name) + 2 > cap) return 0;
+    lstrcpyW(out, g_bin_dir);
+    lstrcatW(out, L"\\");
+    lstrcatW(out, name);
+    return 1;
+}
+
+static const unsigned SH_LEVEL_REF_RVAS[4] = { 0x13EFu, 0x15C5u, 0x16EBu, 0x19FEu };
+static const unsigned char SH_LEVEL_REF_BYTES[4] = { 0xF0, 0x30, 0x44, 0x00 };
+static const unsigned char SH_LEVEL_BOUND_BYTES[5] = { 0x66, 0x83, 0x78, 0x0A, 0x4C };
+
+static int patch_code_bytes(void *address, const void *data, size_t len)
+{
+    DWORD old_prot = 0, changed = 0;
+
+    if (!address || !data || len == 0) return 0;
+    if (!VirtualProtect(address, len, PAGE_EXECUTE_READWRITE, &old_prot))
+        return 0;
+    memcpy(address, data, len);
+    FlushInstructionCache(GetCurrentProcess(), address, len);
+    if (!VirtualProtect(address, len, old_prot, &changed)) return 0;
+    return 1;
+}
+
+static int level_expand_signature_ok(void)
+{
+    unsigned char *base = (unsigned char *)g_exe_base;
+    unsigned i;
+
+    if (!g_exe_base) return 0;
+    for (i = 0; i < 4; ++i) {
+        if (memcmp(base + SH_LEVEL_REF_RVAS[i], SH_LEVEL_REF_BYTES, 4) != 0)
+            return 0;
+    }
+    if (memcmp(base + 0x153Eu, SH_LEVEL_BOUND_BYTES, 5) != 0) return 0;
+    return 1;
+}
+
+static int apply_level_expansion(void)
+{
+    unsigned char *base = (unsigned char *)g_exe_base;
+    char **orig_table;
+    char *new_table = (char *)g_level_table;
+    unsigned i;
+    unsigned char bound;
+
+    if (!g_exe_base || g_level_limit <= (int)SH_LEVEL_SLOTS_ORIG) return 0;
+    if (!level_expand_signature_ok()) return 0;
+    orig_table = (char **)(base + SH_LEVEL_TABLE_RVA);
+    for (i = 0; i < SH_LEVEL_SLOTS_ORIG; ++i) g_level_table[i] = orig_table[i];
+    for (; i < SH_LEVEL_LIMIT_MAX; ++i) g_level_table[i] = g_empty_level_name;
+    for (i = 0; i < 4; ++i) {
+        if (!patch_code_bytes(base + SH_LEVEL_REF_RVAS[i], &new_table, 4))
+            return 0;
+    }
+    bound = (unsigned char)g_level_limit;
+    if (!patch_code_bytes(base + 0x1542u, &bound, 1)) return 0;
+    return 1;
+}
+
+/* I-03 level-table overrides.  bin\logic-levels.txt has "slot name" lines;
+ * the name replaces the char* entry in the level table at VA 0x4430F0.
+ * With logic_level_max > 76 the table is copied to a 127-entry table and the
+ * four table references plus FUN_00401500's <limit check are patched.
+ * Applied once at init, before the game loads any level. */
+static void apply_level_overrides(void)
+{
+    wchar_t path[MAX_PATH];
+    FILE *f;
+    char line[256];
+    unsigned char seen[SH_LEVEL_LIMIT_MAX];
+    char expand_detail[128];
+    int first = 1;
+    int i;
+
+    g_level_override_count = 0;
+    g_level_expanded = 0;
+    memset(seen, 0, sizeof(seen));
+    if (!g_levels_enabled || !g_exe_base) {
+        g_level_limit = SH_LEVEL_SLOTS_ORIG;
+        return;
+    }
+    if (!bin_file_path(SH_LEVELS_FILE_NAME, path, MAX_PATH)) {
+        g_level_limit = SH_LEVEL_SLOTS_ORIG;
+        return;
+    }
+    f = _wfopen(path, L"rb");
+    if (!f) {
+        g_level_limit = SH_LEVEL_SLOTS_ORIG;
+        return;
+    }
+    while (fgets(line, sizeof(line), f)) {
+        char *p = line;
+        char *name;
+        char *end;
+        long slot;
+        size_t len;
+
+        if (first) {
+            if ((unsigned char)p[0] == 0xEF &&
+                (unsigned char)p[1] == 0xBB &&
+                (unsigned char)p[2] == 0xBF) p += 3;
+            first = 0;
+        }
+        while (*p == ' ' || *p == '\t') ++p;
+        if (*p == 0 || *p == '#' || *p == ';' ||
+            *p == '\r' || *p == '\n') continue;
+        slot = strtol(p, &end, 10);
+        if (end == p) continue;
+        p = end;
+        while (*p == ' ' || *p == '\t') ++p;
+        if (*p == 0 || *p == '\r' || *p == '\n') continue;
+        name = p;
+        while (*p && *p != ' ' && *p != '\t' &&
+               *p != '\r' && *p != '\n') ++p;
+        len = (size_t)(p - name);
+        if (len == 0 || slot < 0 || slot >= (long)SH_LEVEL_LIMIT_MAX) continue;
+        if (len >= SH_LEVEL_NAME_MAX) len = SH_LEVEL_NAME_MAX - 1;
+        memcpy(g_level_override_names[slot], name, len);
+        g_level_override_names[slot][len] = 0;
+        seen[slot] = 1;
+    }
+    fclose(f);
+
+    if (g_level_limit > (int)SH_LEVEL_SLOTS_ORIG) {
+        if (apply_level_expansion()) {
+            g_level_expanded = 1;
+            snprintf(expand_detail, sizeof(expand_detail),
+                     "\"limit\":%d,\"expanded\":1", g_level_limit);
+            log_json_event("level_table_expand", expand_detail);
+        } else {
+            g_level_limit = SH_LEVEL_SLOTS_ORIG;
+            log_json_event("level_table_expand",
+                           "\"limit\":76,\"expanded\":0,\"reason\":\"signature\"");
+        }
+    }
+
+    for (i = 0; i < SH_LEVEL_LIMIT_MAX; ++i) {
+        char name_json[256];
+        char detail[512];
+
+        if (!seen[i] || i >= g_level_limit) continue;
+        if (g_level_expanded) {
+            g_level_table[i] = g_level_override_names[i];
+        } else {
+            unsigned char *cell;
+            DWORD old_prot = 0, changed = 0;
+            cell = (unsigned char *)g_exe_base + SH_LEVEL_TABLE_RVA + (unsigned)i * 4u;
+            if (!VirtualProtect(cell, sizeof(char *), PAGE_READWRITE, &old_prot))
+                continue;
+            *(char **)cell = g_level_override_names[i];
+            VirtualProtect(cell, sizeof(char *), old_prot, &changed);
+        }
+        g_level_override_count++;
+        json_escape(g_level_override_names[i], name_json, sizeof(name_json));
+        snprintf(detail, sizeof(detail),
+                 "\"slot\":%d,\"name\":\"%s\"", i, name_json);
+        log_json_event("level_table_override", detail);
+    }
+}
+
 static void flow_level_name(unsigned slot, char *out, size_t cap)
 {
     unsigned long ptr;
 
     if (!out || cap == 0) return;
     out[0] = 0;
-    if (!g_exe_base || slot >= 76) return;
-    ptr = read_u32(g_exe_base, SH_LEVEL_TABLE_RVA + slot * 4u);
+    if (!g_exe_base || slot >= (unsigned)g_level_limit) return;
+    if (g_level_expanded)
+        ptr = (unsigned long)(uintptr_t)g_level_table[slot];
+    else
+        ptr = read_u32(g_exe_base, SH_LEVEL_TABLE_RVA + slot * 4u);
     if (!ptr) return;
     if (IsBadStringPtrA((LPCSTR)(uintptr_t)ptr, 256)) return;
     lstrcpynA(out, (LPCSTR)(uintptr_t)ptr, (int)cap);
@@ -1315,7 +1515,8 @@ static int flow_lookup(unsigned source, unsigned *target)
         }
         to = strtol(p, &end, 10);
         if (end == p) continue;
-        if (from < 0 || from > 75 || to < 0 || to > 76) continue;
+        if (from < 0 || (unsigned long)from >= (unsigned long)g_level_limit ||
+            to < 0 || (unsigned long)to > (unsigned long)g_level_limit) continue;
         if ((unsigned long)from == (unsigned long)source) {
             *target = (unsigned)to;
             found = 1;
@@ -1347,7 +1548,8 @@ __attribute__((used, noinline)) void flow_next_log(void *app)
     source = read_u16(app, 0);
     original_next = read_u16(pab, 10);
     next = original_next;
-    if (source <= 75 && flow_lookup(source, &next) && next <= 76) {
+    if (source < (unsigned)g_level_limit && flow_lookup(source, &next) &&
+        next <= (unsigned)g_level_limit) {
         write_u16(pab, 10, next);
         applied = 1;
     }
@@ -3344,19 +3546,22 @@ __declspec(dllexport) int __cdecl ShuiHuHook_Init(void)
         return -4;
     }
 
+    apply_level_overrides();
     g_initialized = 1;
     resolve_shim_api();
     {
-        char installed[512];
+        char installed[768];
         snprintf(installed, sizeof(installed),
                  "\"hook\":\"hp_apply\",\"site\":\"0x404C80\",\"resume\":\"0x404C86\","
                  "\"i01\":\"hp_apply+hp_heal+mp_heal+input_enqueue+unit_command+"
                  "unit_move+unit_skill+unit_item+map_load+victory+defeat+turn+scene+frame_poll\","
                  "\"events_mask\":%u,\"log_limit_kb\":%lu,\"action_checks\":%d,"
                  "\"i02\":\"line-commands+wait+select+button+ring+f11+useitem+teleport+shop-buttons+menu+config+ui\","
-                 "\"i03\":\"flow-next\",\"flow_enabled\":%d",
+                 "\"i03\":\"flow-next+level-table\",\"flow_enabled\":%d,"
+                 "\"level_overrides\":%d,\"level_limit\":%d,\"level_expanded\":%d",
                  g_event_mask, (unsigned long)(g_log_limit / 1024u),
-                 g_action_checks, g_flow_enabled);
+                 g_action_checks, g_flow_enabled, g_level_override_count,
+                 g_level_limit, g_level_expanded);
         log_json_event("hook_installed", installed);
     }
     return 0;
