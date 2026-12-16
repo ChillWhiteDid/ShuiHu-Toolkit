@@ -212,7 +212,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\start-editor.ps1
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\smoke-v1.ps1 -ExpectDump            # 冒烟：默认跳片头，~45s，14/14
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\smoke-v1.ps1 -FullIntro -ExpectDump # 自然片头，~172s，15/15（含 AVI 铺满）
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\logic-e2e.ps1                    # I-02：逻辑层命令/指令环端到端（需已构建 hook，运行前关闭游戏）
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\logic-e2e.ps1                    # I-01/I-02：逻辑层事件/命令/指令环端到端（需已构建 hook，运行前关闭游戏）
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\uninstall.ps1                        # 卸载（还原系统 ddraw）
 ```
 
@@ -287,7 +287,7 @@ ShuiHu-Toolkit\
 │  ├─ editor-sandbox.ps1           并行开发用：App 工程隔离副本
 │  ├─ intro-skip.ps1               测试公用：真实右键跳过片头 + 取窗口非黑占比 + 真实鼠标点击
 │  ├─ smoke-v1.ps1                 冒烟验收（默认跳片头；-FullIntro 测自然片头）
-│  ├─ logic-e2e.ps1                I-02 逻辑层命令 / 指令环端到端测试
+│  ├─ logic-e2e.ps1                I-01/I-02 逻辑层事件 / 命令 / 指令环端到端测试
 │  ├─ autoplay-test.ps1            全自动流程验收（⚠ 点击链路失效，待重写）
 │  ├─ observe-copy.ps1             副本运行时间线 + 事件日志（默认跳片头）
 │  ├─ audio-peak.ps1               音频峰值采样（验证 BGM）

@@ -2,7 +2,10 @@
  * shuihu-hook.c - ShuiHu logic-layer hook (v0.2)
  *
  * Loaded by ShuiHuDDraw.dll when bin\shim.ini has [shim] logic=1.
- * I-01: structured JSONL log for actual HP reductions.
+ * I-01: structured JSONL log for actual HP reductions/heals, MP heals, raw
+ *       input queue events, player UI commands, unit move/skill/item entry
+ *       points, map loads, victory/defeat endings, battle start/end and
+ *       observed camp/round transitions.
  * I-02: line-based test command file (bin\logic-commands.txt), executed on
  *       the game thread by a window timer. Covers UI clicks/chars (shim input
  *       bridge), logic actions through the player-command executor
@@ -10,17 +13,30 @@
  *       in-battle 7-button command ring and condition/timeout waits.
  *
  * Target: ShuiHu.exe (SHA-256 f892318b..., 311,296 bytes, ImageBase 0x400000)
- * Hook point: FUN_00404c80 (the unique HP deduction routine)
- *   void __thiscall FUN_00404c80(unit *this, short damage)
+ * Hook points:
+ *   FUN_00404c80 void __thiscall (unit *this, short damage)  HP deduction
+ *   FUN_00404f20 int  __thiscall (unit *this, int heal)       HP heal
+ *   FUN_00405010 int  __thiscall (unit *this, int heal)       MP/qi heal
+ *   FUN_00409540 int  __thiscall (unit *this, short cmd)     UI command
+ *   FUN_00406000 void __thiscall (unit *this, int *xy)       move
+ *   FUN_00406150 void __fastcall (unit *this)                cast
+ *   FUN_00408dc0 int  __thiscall (target*, user*, short id)  item effect
+ *   FUN_00409860 void __thiscall (map*, char *map_name)      map constructor
+ *   FUN_004117d0 void __thiscall (script*, char *payload)    victory ending
+ *   FUN_00411a90 void __thiscall (script*, char *payload)    defeat ending
+ *   FUN_0041ff40 void __fastcall (input_mgr*)                input queue append
  *
- * The entry stub (hp_hook.S) preserves all general registers/flags, calls
- * hp_apply_log(), executes the original 6-byte instruction overwritten by the
- * jump, then resumes at 0x404c86. No game logic is modified.
+ * The entry stubs (hp_hook.S) preserve all general registers/flags, call the
+ * C logger, execute the overwritten instructions, then resume. Game logic is
+ * not modified; battle/turn events are polled from the existing 100 ms timer.
+ * [shim] logic_events=... filters I-01 classes; logic_log_max_kb rotates the
+ * log to logic.1.jsonl when exceeded.
  */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <winnt.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
 #include <wchar.h>
@@ -31,15 +47,34 @@
 #define SH_TARGET_TIMESTAMP  0x376DA274u
 #define SH_HP_APPLY_RVA      0x00004C80u
 #define SH_HP_APPLY_RESUME_RVA 0x00004C86u
+#define SH_HP_ADJUST_RVA     0x00004F20u  /* HP heal/full-restore; this + amount */
+#define SH_HP_ADJUST_RESUME_RVA 0x00004F26u
+#define SH_MP_ADJUST_RVA     0x00005010u  /* MP/qi heal/full-restore; this + amount */
+#define SH_MP_ADJUST_RESUME_RVA 0x00005016u
+#define SH_COMMAND_RVA       0x00009540u  /* player ring command dispatch (Ghidra hole) */
+#define SH_COMMAND_RESUME_RVA 0x00009547u
 #define SH_EXEC_CMD_RVA      0x00009690u  /* player command executor */
 #define SH_SELECT_SKILL_RVA  0x00008A70u  /* select skill by index */
+#define SH_VICTORY_RVA       0x000117D0u  /* PAB 0x1D: victory ending */
+#define SH_VICTORY_RESUME_RVA 0x000117D7u
+#define SH_DEFEAT_RVA        0x00011A90u  /* PAB 0x1E: failure ending */
+#define SH_DEFEAT_RESUME_RVA 0x00011A97u
+#define SH_INPUT_QUEUE_RVA    0x0001FF40u  /* input ring append (0x420290 calls this) */
+#define SH_INPUT_QUEUE_RESUME_RVA 0x0001FF48u
 #define SH_MOVE_RVA          0x00006000u  /* player move execution */
+#define SH_MOVE_RESUME_RVA   0x00006005u
 #define SH_CAST_RVA          0x00006150u  /* cast current skill */
+#define SH_CAST_RESUME_RVA   0x00006156u
 #define SH_ITEM_RVA          0x00008DC0u  /* apply item effect */
+#define SH_ITEM_RESUME_RVA   0x00008DC7u
 #define SH_MOVE_TO_RVA       0x00006070u  /* cast at a target cell */
 #define SH_SET_ACTIVE_RVA    0x00009E10u  /* set battle+0x4A current unit */
 #define SH_GET_FRAME_RVA     0x0001C0E0u  /* PANEL frame lookup (thiscall) */
+#define SH_MAP_LOAD_RVA      0x00009860u  /* map object constructor (all four level loaders) */
+#define SH_MAP_LOAD_RESUME_RVA 0x00009868u
 #define SH_BATTLE_GLOBAL_RVA 0x00047D90u  /* DAT_00447D90 = battle object */
+#define SH_APP_GLOBAL_RVA    0x00047CA0u  /* DAT_00447CA0 = App/game state (map@+0, round@+2) */
+#define SH_SCENE_GLOBAL_RVA  0x00047CA4u  /* DAT_00447CA4 = scene state (0/2/3/4/5/6) */
 #define SH_UI_MGR_RVA        0x00048288u  /* DAT_00448288 = root UI manager */
 #define SH_PANEL_MGR_RVA     0x000482B0u  /* DAT_004482B0 = PANEL frame manager */
 #define SH_RING_VTABLE_RVA   0x0003B980u  /* command ring vtable */
@@ -51,6 +86,12 @@ static HMODULE g_self = NULL;
 static FILE *g_log = NULL;
 static CRITICAL_SECTION g_log_lock;
 static int g_log_lock_ready = 0;
+static wchar_t g_bin_dir[MAX_PATH];
+static wchar_t g_log_path[MAX_PATH];
+static wchar_t g_log_rot_path[MAX_PATH];
+static size_t g_log_bytes = 0;
+static size_t g_log_limit = 8u * 1024u * 1024u;
+static unsigned g_event_mask = 0x0Fu;  /* ui|unit|battle|flow; all by default */
 static LONG g_seq = 0;
 static int g_initialized = 0;
 static HMODULE g_exe_base = NULL;
@@ -68,9 +109,33 @@ static void (__cdecl *g_shim_click)(int gx, int gy) = NULL;
 static void (__cdecl *g_shim_rclick)(int gx, int gy) = NULL;
 static void (__cdecl *g_shim_char)(int code) = NULL;
 
-/* Referenced by hp_hook.S. */
+/* Referenced by hp_hook.S / I-01 entry stubs. */
 void *g_hp_resume = NULL;
+void *g_hp_adjust_resume = NULL;
+void *g_mp_adjust_resume = NULL;
+void *g_command_resume = NULL;
+void *g_move_resume = NULL;
+void *g_cast_resume = NULL;
+void *g_item_resume = NULL;
+void *g_map_load_resume = NULL;
+void *g_victory_resume = NULL;
+void *g_defeat_resume = NULL;
+void *g_input_resume = NULL;
 void hp_apply_log(void *unit, int damage);
+void hp_heal_log(void *unit, int amount);
+void mp_heal_log(void *unit, int amount);
+void unit_command_log(void *unit, int command_id);
+void unit_move_log(void *unit, const void *dst);
+void unit_skill_log(void *unit);
+void unit_item_log(void *target, void *user, int item_id);
+void map_load_log(void *map_obj, const char *map_name);
+void victory_log(void *script, const void *payload);
+void defeat_log(void *script, const void *payload);
+void input_enqueue_log(void *mgr);
+static int event_enabled(const char *event);
+static void rotate_log_locked(void);
+static void *get_battle(void);
+static void *get_app(void);
 static VOID CALLBACK command_timer_proc(HWND hwnd, UINT msg, UINT_PTR id, DWORD time);
 
 static const unsigned char k_hp_apply_sig[] = {
@@ -106,6 +171,29 @@ static const unsigned char k_set_active_sig[] = {
 static const unsigned char k_get_frame_sig[] = {
     0x0F, 0xBF, 0x44, 0x24, 0x04, 0x8B, 0x51, 0x06
 };
+static const unsigned char k_command_sig[] = {
+    0x56, 0x57, 0x66, 0x8B, 0x7C, 0x24, 0x0C, 0x8B
+};
+static const unsigned char k_map_load_sig[] = {
+    0x56, 0x8B, 0xF1, 0x66, 0x81, 0x26, 0x00, 0xFC
+};
+static const unsigned char k_hp_adjust_sig[] = {
+    0x64, 0xA1, 0x00, 0x00, 0x00, 0x00, 0x6A, 0xFF,
+    0x68, 0x2B, 0x94, 0x43, 0x00, 0x50, 0x64, 0x89
+};
+static const unsigned char k_mp_adjust_sig[] = {
+    0x64, 0xA1, 0x00, 0x00, 0x00, 0x00, 0x6A, 0xFF,
+    0x68, 0x4B, 0x94, 0x43, 0x00, 0x50, 0x64, 0x89
+};
+static const unsigned char k_victory_sig[] = {
+    0x6A, 0xFF, 0x68, 0x41, 0x98, 0x43, 0x00, 0x64
+};
+static const unsigned char k_defeat_sig[] = {
+    0x6A, 0xFF, 0x68, 0x5B, 0x98, 0x43, 0x00, 0x64
+};
+static const unsigned char k_input_enqueue_sig[] = {
+    0x66, 0x8B, 0x41, 0x38, 0x66, 0x3B, 0x41, 0x3A
+};
 
 typedef void (__attribute__((thiscall)) *PFN_SELECT_SKILL)(void *unit, unsigned short index);
 typedef int (__attribute__((fastcall)) *PFN_EXEC_CMD)(void *unit);
@@ -119,11 +207,23 @@ static unsigned long next_seq(void)
 
 static void write_log_line(const char *line)
 {
+    size_t need;
+
     if (!g_log || !line) return;
     if (g_log_lock_ready) EnterCriticalSection(&g_log_lock);
+    need = strlen(line) + 1;
+    if (g_log_limit > 0 && g_log_bytes > 0 &&
+        g_log_bytes + need > g_log_limit) {
+        rotate_log_locked();
+    }
+    if (!g_log) {
+        if (g_log_lock_ready) LeaveCriticalSection(&g_log_lock);
+        return;
+    }
     fputs(line, g_log);
     fputc('\n', g_log);
     fflush(g_log);
+    g_log_bytes += need;
     if (g_log_lock_ready) LeaveCriticalSection(&g_log_lock);
 }
 
@@ -179,6 +279,37 @@ static void json_escape(const char *src, char *dst, size_t cap)
         }
     }
     dst[j] = 0;
+}
+
+/* I-01 event classes controlled by [shim] logic_events=all|ui,unit,battle,flow */
+#define SH_EV_UI      0x01u
+#define SH_EV_UNIT    0x02u
+#define SH_EV_BATTLE  0x04u
+#define SH_EV_FLOW    0x08u
+
+static unsigned event_category(const char *event)
+{
+    if (!event) return 0;
+    if (!strcmp(event, "input_enqueue") || !strcmp(event, "unit_command"))
+        return SH_EV_UI;
+    if (!strcmp(event, "unit_move") || !strcmp(event, "unit_skill") ||
+        !strcmp(event, "unit_item"))
+        return SH_EV_UNIT;
+    if (!strcmp(event, "hp_apply") || !strcmp(event, "hp_heal") ||
+        !strcmp(event, "mp_heal"))
+        return SH_EV_BATTLE;
+    if (!strcmp(event, "map_load") || !strcmp(event, "battle_start") ||
+        !strcmp(event, "battle_end") || !strcmp(event, "turn") ||
+        !strcmp(event, "scene") ||
+        !strcmp(event, "victory") || !strcmp(event, "defeat"))
+        return SH_EV_FLOW;
+    return 0;  /* lifecycle and I-02 command events are always logged */
+}
+
+static int event_enabled(const char *event)
+{
+    unsigned category = event_category(event);
+    return category == 0 || (g_event_mask & category) != 0;
 }
 
 /* Convert the Big5 name stored at unit+0x28 to UTF-8. */
@@ -259,8 +390,12 @@ __attribute__((used, noinline)) void hp_apply_log(void *unit, int damage)
     int type_id, level, x, y;
     unsigned team;
     unsigned long seq;
+    void *battle;
+    void *app;
+    int map_id = -1, round = -1, camp = -1, phase = -1;
 
     if (!g_log || !unit) return;
+    if (!event_enabled("hp_apply")) return;
     if (IsBadReadPtr(unit, 0x48)) return;
 
     hp_before = read_i16(unit, 0x40);
@@ -279,17 +414,30 @@ __attribute__((used, noinline)) void hp_apply_log(void *unit, int damage)
 
     unit_name_utf8(unit, name_utf8, sizeof(name_utf8));
     json_escape(name_utf8, name_json, sizeof(name_json));
+    app = get_app();
+    battle = get_battle();
+    if (app) {
+        map_id = read_i16(app, 0);
+        round = read_i16(app, 2);
+    }
+    if (battle) {
+        camp = (int)read_u8(battle, 0x18);
+        phase = read_i16(battle, 2);
+    }
 
     seq = next_seq();
     snprintf(line, sizeof(line),
              "{\"event\":\"hp_apply\",\"seq\":%lu,\"t_ms\":%lu,"
              "\"unit\":\"0x%08lX\",\"type\":%d,\"team\":%u,\"level\":%d,"
              "\"x\":%d,\"y\":%d,\"name\":\"%s\","
-             "\"hp_before\":%d,\"hp_max\":%d,\"damage\":%d,\"hp_after\":%d}",
+             "\"hp_before\":%d,\"hp_max\":%d,\"damage\":%d,\"hp_after\":%d,"
+             "\"map\":%d,\"round\":%d,\"battle\":\"0x%08lX\","
+             "\"camp\":%d,\"phase\":%d}",
              seq, (unsigned long)GetTickCount(),
              (unsigned long)(uintptr_t)unit,
              type_id, team, level, x, y, name_json,
-             hp_before, hp_max, damage, hp_after);
+             hp_before, hp_max, damage, hp_after,
+             map_id, round, (unsigned long)(uintptr_t)battle, camp, phase);
     write_log_line(line);
 }
 
@@ -300,6 +448,7 @@ static void log_json_event(const char *event, const char *detail)
     char utc[40];
     char exe[128];
 
+    if (!event_enabled(event)) return;
     utc_now(utc, sizeof(utc));
     exe_name_a(exe, sizeof(exe));
     json_escape(exe, esc, sizeof(esc));
@@ -445,10 +594,55 @@ static int validate_target(HMODULE exe, char *why, size_t whycap)
         snprintf(why, whycap, "FUN_0041c0e0 signature mismatch");
         return 0;
     }
+    if (memcmp((const unsigned char *)exe + SH_COMMAND_RVA, k_command_sig,
+               sizeof(k_command_sig)) != 0) {
+        snprintf(why, whycap, "FUN_00409540 signature mismatch");
+        return 0;
+    }
+    if (memcmp((const unsigned char *)exe + SH_MAP_LOAD_RVA, k_map_load_sig,
+               sizeof(k_map_load_sig)) != 0) {
+        snprintf(why, whycap, "FUN_00409860 signature mismatch");
+        return 0;
+    }
+    if (memcmp((const unsigned char *)exe + SH_HP_ADJUST_RVA, k_hp_adjust_sig,
+               sizeof(k_hp_adjust_sig)) != 0) {
+        snprintf(why, whycap, "FUN_00404f20 signature mismatch");
+        return 0;
+    }
+    if (memcmp((const unsigned char *)exe + SH_MP_ADJUST_RVA, k_mp_adjust_sig,
+               sizeof(k_mp_adjust_sig)) != 0) {
+        snprintf(why, whycap, "FUN_00405010 signature mismatch");
+        return 0;
+    }
+    if (memcmp((const unsigned char *)exe + SH_VICTORY_RVA, k_victory_sig,
+               sizeof(k_victory_sig)) != 0) {
+        snprintf(why, whycap, "FUN_004117d0 signature mismatch");
+        return 0;
+    }
+    if (memcmp((const unsigned char *)exe + SH_DEFEAT_RVA, k_defeat_sig,
+               sizeof(k_defeat_sig)) != 0) {
+        snprintf(why, whycap, "FUN_00411a90 signature mismatch");
+        return 0;
+    }
+    if (memcmp((const unsigned char *)exe + SH_INPUT_QUEUE_RVA,
+               k_input_enqueue_sig, sizeof(k_input_enqueue_sig)) != 0) {
+        snprintf(why, whycap, "FUN_0041ff40 signature mismatch");
+        return 0;
+    }
     return 1;
 }
 
 extern void hp_apply_stub(void);
+extern void hp_heal_stub(void);
+extern void mp_heal_stub(void);
+extern void unit_command_stub(void);
+extern void unit_move_stub(void);
+extern void unit_skill_stub(void);
+extern void unit_item_stub(void);
+extern void map_load_stub(void);
+extern void victory_stub(void);
+extern void defeat_stub(void);
+extern void input_enqueue_stub(void);
 
 static int install_hp_hook(HMODULE exe, char *why, size_t whycap)
 {
@@ -480,24 +674,221 @@ static int install_hp_hook(HMODULE exe, char *why, size_t whycap)
     return 1;
 }
 
+static int install_jump(HMODULE exe, unsigned rva, const char *label,
+                        void *stub, int overwrite, void **resume,
+                        unsigned resume_rva, char *why, size_t whycap)
+{
+    unsigned char *site = (unsigned char *)exe + rva;
+    intptr_t delta = (intptr_t)stub - ((intptr_t)site + 5);
+    int32_t rel32 = (int32_t)delta;
+    DWORD old_prot = 0, changed = 0;
+    int i;
+
+    if (overwrite < 5 || overwrite > 8) {
+        snprintf(why, whycap, "%s: invalid overwrite length %d", label, overwrite);
+        return 0;
+    }
+    if (delta < INT32_MIN || delta > INT32_MAX) {
+        snprintf(why, whycap, "%s: stub out of rel32 range (%lX)",
+                 label, (unsigned long)delta);
+        return 0;
+    }
+    if (!VirtualProtect(site, (SIZE_T)overwrite, PAGE_EXECUTE_READWRITE, &old_prot)) {
+        snprintf(why, whycap, "%s: VirtualProtect failed err=%lu",
+                 label, (unsigned long)GetLastError());
+        return 0;
+    }
+    *resume = (void *)((unsigned char *)exe + resume_rva);
+    site[0] = 0xE9;
+    memcpy(site + 1, &rel32, sizeof(rel32));
+    for (i = 5; i < overwrite; ++i) site[i] = 0x90;
+    FlushInstructionCache(GetCurrentProcess(), site, (SIZE_T)overwrite);
+    if (!VirtualProtect(site, (SIZE_T)overwrite, old_prot, &changed)) {
+        snprintf(why, whycap, "%s: VirtualProtect restore failed err=%lu",
+                 label, (unsigned long)GetLastError());
+        return 0;
+    }
+    return 1;
+}
+
+static int install_event_hooks(HMODULE exe, char *why, size_t whycap)
+{
+    if (!install_jump(exe, SH_COMMAND_RVA, "unit_command",
+                      (void *)unit_command_stub, 7, &g_command_resume,
+                      SH_COMMAND_RESUME_RVA, why, whycap)) return 0;
+    if (!install_jump(exe, SH_MOVE_RVA, "unit_move",
+                      (void *)unit_move_stub, 5, &g_move_resume,
+                      SH_MOVE_RESUME_RVA, why, whycap)) return 0;
+    if (!install_jump(exe, SH_CAST_RVA, "unit_skill",
+                      (void *)unit_skill_stub, 6, &g_cast_resume,
+                      SH_CAST_RESUME_RVA, why, whycap)) return 0;
+    if (!install_jump(exe, SH_ITEM_RVA, "unit_item",
+                      (void *)unit_item_stub, 7, &g_item_resume,
+                      SH_ITEM_RESUME_RVA, why, whycap)) return 0;
+    if (!install_jump(exe, SH_MAP_LOAD_RVA, "map_load",
+                      (void *)map_load_stub, 8, &g_map_load_resume,
+                      SH_MAP_LOAD_RESUME_RVA, why, whycap)) return 0;
+    if (!install_jump(exe, SH_HP_ADJUST_RVA, "hp_heal",
+                      (void *)hp_heal_stub, 6, &g_hp_adjust_resume,
+                      SH_HP_ADJUST_RESUME_RVA, why, whycap)) return 0;
+    if (!install_jump(exe, SH_MP_ADJUST_RVA, "mp_heal",
+                      (void *)mp_heal_stub, 6, &g_mp_adjust_resume,
+                      SH_MP_ADJUST_RESUME_RVA, why, whycap)) return 0;
+    if (!install_jump(exe, SH_VICTORY_RVA, "victory",
+                      (void *)victory_stub, 7, &g_victory_resume,
+                      SH_VICTORY_RESUME_RVA, why, whycap)) return 0;
+    if (!install_jump(exe, SH_DEFEAT_RVA, "defeat",
+                      (void *)defeat_stub, 7, &g_defeat_resume,
+                      SH_DEFEAT_RESUME_RVA, why, whycap)) return 0;
+    if (!install_jump(exe, SH_INPUT_QUEUE_RVA, "input_enqueue",
+                      (void *)input_enqueue_stub, 8, &g_input_resume,
+                      SH_INPUT_QUEUE_RESUME_RVA, why, whycap)) return 0;
+    return 1;
+}
+
 static int open_log(void)
 {
-    wchar_t path[MAX_PATH];
+    wchar_t dir[MAX_PATH];
     wchar_t *p;
 
     if (!g_self) return 0;
-    if (!GetModuleFileNameW(g_self, path, MAX_PATH)) return 0;
-    p = wcsrchr(path, L'\\');
+    if (!GetModuleFileNameW(g_self, dir, MAX_PATH)) return 0;
+    p = wcsrchr(dir, L'\\');
     if (p) *p = 0;
-    if (lstrlenW(path) + 13 >= MAX_PATH) return 0;
-    lstrcatW(path, L"\\logic.jsonl");
-    g_log = _wfopen(path, L"wb");
+    if (lstrlenW(dir) + 16 >= MAX_PATH) return 0;
+    lstrcpyW(g_bin_dir, dir);
+    lstrcpyW(g_log_path, dir);
+    lstrcatW(g_log_path, L"\\logic.jsonl");
+    lstrcpyW(g_log_rot_path, dir);
+    lstrcatW(g_log_rot_path, L"\\logic.1.jsonl");
+    g_log = _wfopen(g_log_path, L"wb");
     if (!g_log) return 0;
+    g_log_bytes = 0;
     if (!g_log_lock_ready) {
         InitializeCriticalSection(&g_log_lock);
         g_log_lock_ready = 1;
     }
     return 1;
+}
+
+static void rotate_log_locked(void)
+{
+    if (!g_log || !g_log_path[0]) return;
+    fclose(g_log);
+    g_log = NULL;
+    DeleteFileW(g_log_rot_path);
+    if (MoveFileW(g_log_path, g_log_rot_path)) {
+        g_log = _wfopen(g_log_path, L"wb");
+        g_log_bytes = 0;
+    } else {
+        g_log = _wfopen(g_log_path, L"ab");
+        g_log_limit = 0;
+    }
+    if (!g_log) g_log_limit = 0;
+}
+
+static int ini_key_equals(const char *a, size_t alen, const char *key)
+{
+    size_t i;
+    if (alen != strlen(key)) return 0;
+    for (i = 0; i < alen; ++i) {
+        char ca = a[i], cb = key[i];
+        if (ca >= 'A' && ca <= 'Z') ca = (char)(ca - 'A' + 'a');
+        if (cb >= 'A' && cb <= 'Z') cb = (char)(cb - 'A' + 'a');
+        if (ca != cb) return 0;
+    }
+    return 1;
+}
+
+static int read_ini_value(const char *key, char *out, size_t cap)
+{
+    wchar_t path[MAX_PATH];
+    FILE *f;
+    char line[1024];
+    int first = 1;
+    int found = 0;
+
+    if (!out || cap == 0 || !g_bin_dir[0]) return 0;
+    out[0] = 0;
+    lstrcpyW(path, g_bin_dir);
+    lstrcatW(path, L"\\shim.ini");
+    f = _wfopen(path, L"rb");
+    if (!f) return 0;
+    while (fgets(line, sizeof(line), f)) {
+        char *p = line;
+        char *eq;
+        char *end;
+        size_t klen;
+
+        if (first) {
+            if ((unsigned char)p[0] == 0xEF &&
+                (unsigned char)p[1] == 0xBB &&
+                (unsigned char)p[2] == 0xBF) p += 3;
+            first = 0;
+        }
+        while (*p == ' ' || *p == '\t') ++p;
+        if (*p == ';' || *p == '#' || *p == '[' || *p == 0) continue;
+        eq = strchr(p, '=');
+        if (!eq) continue;
+        end = eq;
+        while (end > p && (end[-1] == ' ' || end[-1] == '\t')) --end;
+        klen = (size_t)(end - p);
+        if (!ini_key_equals(p, klen, key)) continue;
+        p = eq + 1;
+        while (*p == ' ' || *p == '\t') ++p;
+        end = p + strlen(p);
+        while (end > p && (end[-1] == '\r' || end[-1] == '\n' ||
+                           end[-1] == ' ' || end[-1] == '\t')) --end;
+        if ((size_t)(end - p) >= cap) end = p + cap - 1;
+        memcpy(out, p, (size_t)(end - p));
+        out[end - p] = 0;
+        found = 1;
+        break;
+    }
+    fclose(f);
+    return found;
+}
+
+static void load_event_config(void)
+{
+    char value[256];
+    char *tok;
+
+    g_event_mask = SH_EV_UI | SH_EV_UNIT | SH_EV_BATTLE | SH_EV_FLOW;
+    if (read_ini_value("logic_events", value, sizeof(value)) && value[0]) {
+        unsigned mask = 0;
+        tok = strtok(value, ",; \t\r\n");
+        while (tok) {
+            if (!_stricmp(tok, "all")) {
+                mask = SH_EV_UI | SH_EV_UNIT | SH_EV_BATTLE | SH_EV_FLOW;
+            } else if (!_stricmp(tok, "none")) {
+                mask = 0;
+            } else if (!_stricmp(tok, "ui")) {
+                mask |= SH_EV_UI;
+            } else if (!_stricmp(tok, "unit")) {
+                mask |= SH_EV_UNIT;
+            } else if (!_stricmp(tok, "battle")) {
+                mask |= SH_EV_BATTLE;
+            } else if (!_stricmp(tok, "flow")) {
+                mask |= SH_EV_FLOW;
+            }
+            tok = strtok(NULL, ",; \t\r\n");
+        }
+        g_event_mask = mask;
+    }
+
+    g_log_limit = 8u * 1024u * 1024u;
+    if (read_ini_value("logic_log_max_kb", value, sizeof(value)) && value[0]) {
+        char *endp = NULL;
+        unsigned long kb = strtoul(value, &endp, 10);
+        if (endp && endp != value) {
+            if (kb == 0) g_log_limit = 0;
+            else {
+                if (kb > 1048576ul) kb = 1048576ul;
+                g_log_limit = (size_t)kb * 1024u;
+            }
+        }
+    }
 }
 
 /* ===================== I-02 command interface ===================== */
@@ -538,6 +929,16 @@ static void *get_battle(void)
     return p;
 }
 
+static void *get_app(void)
+{
+    void *p = NULL;
+
+    if (!g_exe_base) return NULL;
+    memcpy(&p, (const unsigned char *)g_exe_base + SH_APP_GLOBAL_RVA, sizeof(p));
+    if (!p || IsBadReadPtr(p, 4)) return NULL;
+    return p;
+}
+
 static unsigned battle_unit_count(void *battle)
 {
     unsigned n;
@@ -573,6 +974,379 @@ static int battle_active_index(void *battle)
             return (int)i;
     }
     return -1;
+}
+
+/* ---------- I-01 structured action/flow events ---------- */
+
+static void context_json(char *out, size_t cap)
+{
+    void *app = get_app();
+    void *battle = get_battle();
+    int map_id = -1, round = -1, camp = -1, phase = -1;
+
+    if (app) {
+        map_id = read_i16(app, 0);
+        round = read_i16(app, 2);
+    }
+    if (battle) {
+        camp = (int)read_u8(battle, 0x18);
+        phase = read_i16(battle, 2);
+    }
+    snprintf(out, cap,
+             "\"map\":%d,\"round\":%d,\"battle\":\"0x%08lX\","
+             "\"camp\":%d,\"phase\":%d",
+             map_id, round, (unsigned long)(uintptr_t)battle, camp, phase);
+}
+
+static void unit_json(char *out, size_t cap, const void *unit)
+{
+    char name_utf8[192];
+    char name_json[384];
+
+    if (!out || cap == 0) return;
+    if (!unit || IsBadReadPtr(unit, 0x44)) {
+        snprintf(out, cap, "null");
+        return;
+    }
+    unit_name_utf8(unit, name_utf8, sizeof(name_utf8));
+    json_escape(name_utf8, name_json, sizeof(name_json));
+    snprintf(out, cap,
+             "{\"ptr\":\"0x%08lX\",\"type\":%d,\"team\":%u,\"level\":%d,"
+             "\"x\":%d,\"y\":%d,\"hp\":%d,\"hp_max\":%d,\"name\":\"%s\"}",
+             (unsigned long)(uintptr_t)unit,
+             (int)read_u16(unit, 0x24), read_u8(unit, 0x3B),
+             read_i16(unit, 0x3C), read_i16(unit, 0x0A), read_i16(unit, 0x0C),
+             read_i16(unit, 0x40), read_i16(unit, 0x42), name_json);
+}
+
+static const char *command_label(int id)
+{
+    switch (id) {
+    case 0: return "move";
+    case 1: return "normal_attack";
+    case 2: return "special_attack";
+    case 3: return "defend";
+    case 4: return "items";
+    case 5: return "status";
+    case 6: return "rest";
+    case 8: return "noop";
+    default: return "unknown";
+    }
+}
+
+static void poll_game_state(void)
+{
+    static int seen = 0;
+    static void *last_battle = NULL;
+    static int last_map = -1, last_round = -1, last_camp = -1;
+    static int last_scene = -1;
+    void *app, *battle;
+    int map_id = -1, round = -1, camp = -1, phase = -1, scene = -1;
+    char detail[512];
+
+    if (!g_log) return;
+    app = get_app();
+    battle = get_battle();
+    if (app) {
+        map_id = read_i16(app, 0);
+        round = read_i16(app, 2);
+    }
+    if (battle) {
+        camp = (int)read_u8(battle, 0x18);
+        phase = read_i16(battle, 2);
+    }
+    if (g_exe_base) {
+        scene = (int)read_u32((const unsigned char *)g_exe_base,
+                              SH_SCENE_GLOBAL_RVA);
+    }
+
+    if (!seen) {
+        seen = 1;
+        last_battle = battle;
+        last_map = map_id;
+        last_round = round;
+        last_camp = camp;
+        last_scene = scene;
+        if (battle) {
+            snprintf(detail, sizeof(detail),
+                     "\"battle\":\"0x%08lX\",\"map\":%d,\"round\":%d,"
+                     "\"camp\":%d,\"phase\":%d,\"active_index\":%d,\"count\":%u",
+                     (unsigned long)(uintptr_t)battle, map_id, round,
+                     camp, phase, battle_active_index(battle),
+                     battle_unit_count(battle));
+            log_json_event("battle_start", detail);
+        }
+        return;
+    }
+
+    if (scene != last_scene) {
+        snprintf(detail, sizeof(detail),
+                 "\"scene\":%d,\"prev\":%d,\"map\":%d,\"round\":%d,"
+                 "\"battle\":\"0x%08lX\",\"camp\":%d",
+                 scene, last_scene, map_id, round,
+                 (unsigned long)(uintptr_t)battle, camp);
+        log_json_event("scene", detail);
+        last_scene = scene;
+    }
+
+    if (battle != last_battle) {
+        if (last_battle) {
+            snprintf(detail, sizeof(detail),
+                     "\"battle\":\"0x%08lX\",\"map\":%d,\"round\":%d,"
+                     "\"camp\":%d",
+                     (unsigned long)(uintptr_t)last_battle, last_map, last_round,
+                     last_camp);
+            log_json_event("battle_end", detail);
+        }
+        if (battle) {
+            snprintf(detail, sizeof(detail),
+                     "\"battle\":\"0x%08lX\",\"map\":%d,\"round\":%d,"
+                     "\"camp\":%d,\"phase\":%d,\"active_index\":%d,\"count\":%u",
+                     (unsigned long)(uintptr_t)battle, map_id, round,
+                     camp, phase, battle_active_index(battle),
+                     battle_unit_count(battle));
+            log_json_event("battle_start", detail);
+        }
+        last_battle = battle;
+        last_map = map_id;
+        last_round = round;
+        last_camp = camp;
+        return;
+    }
+
+    if (battle && (map_id != last_map || round != last_round ||
+                   camp != last_camp)) {
+        snprintf(detail, sizeof(detail),
+                 "\"battle\":\"0x%08lX\",\"map\":%d,\"round\":%d,"
+                 "\"camp\":%d,\"phase\":%d,\"active_index\":%d",
+                 (unsigned long)(uintptr_t)battle, map_id, round,
+                 camp, phase, battle_active_index(battle));
+        log_json_event("turn", detail);
+    }
+    last_map = map_id;
+    last_round = round;
+    last_camp = camp;
+}
+
+void unit_command_log(void *unit, int command_id)
+{
+    char actor[768];
+    char ctx[256];
+    char detail[1600];
+
+    if (!g_log || !unit || IsBadReadPtr(unit, 0x44)) return;
+    unit_json(actor, sizeof(actor), unit);
+    context_json(ctx, sizeof(ctx));
+    snprintf(detail, sizeof(detail),
+             "%s,\"actor\":%s,\"command_id\":%d,\"command\":\"%s\"",
+             ctx, actor, command_id, command_label(command_id));
+    log_json_event("unit_command", detail);
+}
+
+void unit_move_log(void *unit, const void *dst)
+{
+    char actor[768];
+    char ctx[256];
+    char detail[1600];
+    int to_x = -1, to_y = -1;
+
+    if (!g_log || !unit || IsBadReadPtr(unit, 0x44)) return;
+    if (dst && !IsBadReadPtr(dst, 8)) {
+        /* The move destination is packed as u16 x at +0, u16 y at +2. */
+        to_x = read_i16(dst, 0);
+        to_y = read_i16(dst, 2);
+    }
+    unit_json(actor, sizeof(actor), unit);
+    context_json(ctx, sizeof(ctx));
+    snprintf(detail, sizeof(detail),
+             "%s,\"actor\":%s,\"from_x\":%d,\"from_y\":%d,"
+             "\"to_x\":%d,\"to_y\":%d",
+             ctx, actor, read_i16(unit, 0x0A), read_i16(unit, 0x0C),
+             to_x, to_y);
+    log_json_event("unit_move", detail);
+}
+
+void unit_skill_log(void *unit)
+{
+    char actor[768];
+    char target[768];
+    char ctx[256];
+    char detail[2200];
+    void *target_unit;
+
+    if (!g_log || !unit || IsBadReadPtr(unit, 0x134)) return;
+    target_unit = (void *)(uintptr_t)read_u32(unit, 0x12F);
+    unit_json(actor, sizeof(actor), unit);
+    unit_json(target, sizeof(target), target_unit);
+    context_json(ctx, sizeof(ctx));
+    snprintf(detail, sizeof(detail),
+             "%s,\"actor\":%s,\"target\":%s,\"skill_index\":%u,"
+             "\"skill_count\":%u",
+             ctx, actor, target, read_u16(unit, 0x92), read_u16(unit, 0x8E));
+    log_json_event("unit_skill", detail);
+}
+
+void unit_item_log(void *target, void *user, int item_id)
+{
+    char actor[768];
+    char dst[768];
+    char ctx[256];
+    char detail[2200];
+
+    if (!g_log || !user || IsBadReadPtr(user, 0x44)) return;
+    unit_json(actor, sizeof(actor), user);
+    unit_json(dst, sizeof(dst), target);
+    context_json(ctx, sizeof(ctx));
+    snprintf(detail, sizeof(detail),
+             "%s,\"actor\":%s,\"target\":%s,\"item_id\":%d",
+             ctx, actor, dst, item_id);
+    log_json_event("unit_item", detail);
+}
+
+void map_load_log(void *map_obj, const char *map_name)
+{
+    char name_buf[260];
+    char name_json[768];
+    char detail[1200];
+
+    if (!g_log) return;
+    name_buf[0] = 0;
+    if (map_name && !IsBadStringPtrA(map_name, 256)) {
+        size_t i = 0;
+        while (i + 1 < sizeof(name_buf) && map_name[i] != 0) {
+            name_buf[i] = map_name[i];
+            ++i;
+        }
+        name_buf[i] = 0;
+    }
+    json_escape(name_buf, name_json, sizeof(name_json));
+    snprintf(detail, sizeof(detail),
+             "\"map_obj\":\"0x%08lX\",\"map_name\":\"%s\"",
+             (unsigned long)(uintptr_t)map_obj, name_json);
+    log_json_event("map_load", detail);
+}
+
+void hp_heal_log(void *unit, int amount)
+{
+    char name_utf8[192], name_json[384], ctx[256], detail[1600];
+    int hp_before, hp_max, hp_after, requested;
+
+    if (!g_log || !unit || IsBadReadPtr(unit, 0x48)) return;
+    requested = (int)(short)amount;
+    if (!requested) return;
+    hp_before = read_i16(unit, 0x40);
+    hp_max = read_i16(unit, 0x42);
+    if (hp_before == hp_max) return;
+    if (requested < 0) {
+        hp_after = hp_max;
+    } else {
+        int v = hp_before + requested;
+        hp_after = v > hp_max ? hp_max : v;
+    }
+    if (hp_after == hp_before) return;
+
+    unit_name_utf8(unit, name_utf8, sizeof(name_utf8));
+    json_escape(name_utf8, name_json, sizeof(name_json));
+    context_json(ctx, sizeof(ctx));
+    snprintf(detail, sizeof(detail),
+             "\"unit\":\"0x%08lX\",\"type\":%d,\"team\":%u,\"level\":%d,"
+             "\"x\":%d,\"y\":%d,\"name\":\"%s\","
+             "\"hp_before\":%d,\"hp_max\":%d,\"requested\":%d,"
+             "\"applied\":%d,\"hp_after\":%d,%s",
+             (unsigned long)(uintptr_t)unit, (int)read_u16(unit, 0x24),
+             read_u8(unit, 0x3B), read_i16(unit, 0x3C),
+             read_i16(unit, 0x0A), read_i16(unit, 0x0C), name_json,
+             hp_before, hp_max, requested, hp_after - hp_before, hp_after, ctx);
+    log_json_event("hp_heal", detail);
+}
+
+void mp_heal_log(void *unit, int amount)
+{
+    char name_utf8[192], name_json[384], ctx[256], detail[1600];
+    int mp_before, mp_max, mp_after, requested;
+
+    if (!g_log || !unit || IsBadReadPtr(unit, 0x48)) return;
+    requested = (int)(short)amount;
+    if (!requested) return;
+    mp_before = read_i16(unit, 0x44);
+    mp_max = read_i16(unit, 0x46);
+    if (mp_before == mp_max) return;
+    if (requested < 0) {
+        mp_after = mp_max;
+    } else {
+        int v = mp_before + requested;
+        mp_after = v > mp_max ? mp_max : v;
+    }
+    if (mp_after == mp_before) return;
+
+    unit_name_utf8(unit, name_utf8, sizeof(name_utf8));
+    json_escape(name_utf8, name_json, sizeof(name_json));
+    context_json(ctx, sizeof(ctx));
+    snprintf(detail, sizeof(detail),
+             "\"unit\":\"0x%08lX\",\"type\":%d,\"team\":%u,\"level\":%d,"
+             "\"x\":%d,\"y\":%d,\"name\":\"%s\","
+             "\"mp_before\":%d,\"mp_max\":%d,\"requested\":%d,"
+             "\"applied\":%d,\"mp_after\":%d,%s",
+             (unsigned long)(uintptr_t)unit, (int)read_u16(unit, 0x24),
+             read_u8(unit, 0x3B), read_i16(unit, 0x3C),
+             read_i16(unit, 0x0A), read_i16(unit, 0x0C), name_json,
+             mp_before, mp_max, requested, mp_after - mp_before, mp_after, ctx);
+    log_json_event("mp_heal", detail);
+}
+
+void victory_log(void *script, const void *payload)
+{
+    char ctx[256], detail[512];
+
+    if (!g_log) return;
+    context_json(ctx, sizeof(ctx));
+    snprintf(detail, sizeof(detail),
+             "%s,\"script\":\"0x%08lX\",\"payload\":\"0x%08lX\"",
+             ctx, (unsigned long)(uintptr_t)script,
+             (unsigned long)(uintptr_t)payload);
+    log_json_event("victory", detail);
+}
+
+void defeat_log(void *script, const void *payload)
+{
+    char ctx[256], detail[512];
+
+    if (!g_log) return;
+    context_json(ctx, sizeof(ctx));
+    snprintf(detail, sizeof(detail),
+             "%s,\"script\":\"0x%08lX\",\"payload\":\"0x%08lX\"",
+             ctx, (unsigned long)(uintptr_t)script,
+             (unsigned long)(uintptr_t)payload);
+    log_json_event("defeat", detail);
+}
+
+static const char *input_kind(int code)
+{
+    if (code == 0xF10Cu) return "left_click";
+    if (code == 0xF10Du) return "right_click";
+    if (code == 0x145) return "f11_load";
+    if (code > 0 && code < 0x100) return "char";
+    return "other";
+}
+
+void input_enqueue_log(void *mgr)
+{
+    char ctx[256], detail[768];
+    int x = -1, y = -1, code = -1;
+
+    if (!g_log) return;
+    if (mgr && !IsBadReadPtr(mgr, 0x48)) {
+        code = (int)read_u32(mgr, 0x3C);
+        x = (int)read_u16(mgr, 0x40);
+        y = (int)read_u16(mgr, 0x44);
+    }
+    context_json(ctx, sizeof(ctx));
+    snprintf(detail, sizeof(detail),
+             "%s,\"mgr\":\"0x%08lX\",\"code\":%d,\"code_hex\":\"0x%X\","
+             "\"kind\":\"%s\",\"x\":%d,\"y\":%d",
+             ctx, (unsigned long)(uintptr_t)mgr, code, code,
+             input_kind(code), x, y);
+    log_json_event("input_enqueue", detail);
 }
 
 static void log_battle_state(void)
@@ -1454,6 +2228,7 @@ static VOID CALLBACK command_timer_proc(HWND hwnd, UINT msg, UINT_PTR id, DWORD 
     (void)id;
     (void)time;
     if (!g_initialized) return;
+    poll_game_state();
     if (g_cmd_waiting) {
         DWORD now = GetTickCount();
         if (g_cmd_wait_condition) {
@@ -1560,6 +2335,7 @@ __declspec(dllexport) int __cdecl ShuiHuHook_Init(void)
     if (g_initialized) return 1;
     if (!g_self) return -1;
     if (!open_log()) return -3;
+    load_event_config();
 
     log_json_event("session_start", NULL);
 
@@ -1574,12 +2350,24 @@ __declspec(dllexport) int __cdecl ShuiHuHook_Init(void)
         log_install_failed(why);
         return -4;
     }
+    if (!install_event_hooks(exe, why, sizeof(why))) {
+        log_install_failed(why);
+        return -4;
+    }
 
     g_initialized = 1;
     resolve_shim_api();
-    log_json_event("hook_installed",
-                   "\"hook\":\"hp_apply\",\"site\":\"0x404C80\",\"resume\":\"0x404C86\","
-                   "\"i02\":\"line-commands+wait+select+button+ring\"");
+    {
+        char installed[512];
+        snprintf(installed, sizeof(installed),
+                 "\"hook\":\"hp_apply\",\"site\":\"0x404C80\",\"resume\":\"0x404C86\","
+                 "\"i01\":\"hp_apply+hp_heal+mp_heal+input_enqueue+unit_command+"
+                 "unit_move+unit_skill+unit_item+map_load+victory+defeat+turn+scene\","
+                 "\"events_mask\":%u,\"log_limit_kb\":%lu,"
+                 "\"i02\":\"line-commands+wait+select+button+ring\"",
+                 g_event_mask, (unsigned long)(g_log_limit / 1024u));
+        log_json_event("hook_installed", installed);
+    }
     return 0;
 }
 

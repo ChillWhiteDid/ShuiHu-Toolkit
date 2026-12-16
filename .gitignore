@@ -13,6 +13,7 @@
 # ---------- 运行时日志与帧导出（dump 每张 900KB，跑一次就有） ----------
 /bin/shim.log
 /bin/logic.jsonl
+/bin/logic.1.jsonl
 /bin/logic-commands.txt
 /bin/dump/
 

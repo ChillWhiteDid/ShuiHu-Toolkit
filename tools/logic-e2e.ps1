@@ -1,8 +1,9 @@
 ﻿<#
-  logic-e2e.ps1 - I-02 逻辑层端到端冒烟测试
+  logic-e2e.ps1 - I-02/I-01 逻辑层端到端冒烟测试
 
   流程：启动游戏（跳过片头）→ 标题建角进第一关 → 关闭条件面板 → 打开指令环
         → 指令环点击「物品管理 / 人物資料」→ 直接发移动/技能命令并断言日志。
+  同时断言 I-01 的 map_load / battle_start / unit_move / unit_skill / input_enqueue 事件。
 
   前置：已构建 bin\ShuiHuDDraw.dll 与 bin\shuihu-hook.dll；当前没有 ShuiHu 进程。
   会临时把 bin\shim.ini 的 logic/input 置 1，脚本结束时按原字节恢复 shim.ini，
@@ -214,7 +215,24 @@ try {
     if (-not ($new | Where-Object { $_.event -eq 'hp_apply' -and [int]$_.team -eq 2 -and [int]$_.damage -eq 187 -and [int]$_.hp_after -eq 0 })) {
         throw '目标 4 未发生 187 伤害 / HP 归零'
     }
+    if (-not ($new | Where-Object { $_.event -eq 'unit_move' -and $_.actor.name -eq '王進' -and [int]$_.to_x -eq 6 -and [int]$_.to_y -eq 9 })) {
+        throw 'I-01 未记录直接移动到 (6,9) 的 unit_move'
+    }
+    if (-not ($new | Where-Object { $_.event -eq 'unit_skill' -and $_.actor.name -eq '王進' -and [int]$_.skill_index -eq 1 -and $_.target.name -eq '士兵' })) {
+        throw 'I-01 未记录王進使用技能 1 指向士兵的 unit_skill'
+    }
+    $all = @(Get-LogicEvents)
+    if (-not ($all | Where-Object { $_.event -eq 'map_load' -and $_.map_name -match 'n01' })) {
+        throw 'I-01 未记录 N01 的 map_load'
+    }
+    if (-not ($all | Where-Object { $_.event -eq 'battle_start' })) {
+        throw 'I-01 未记录 battle_start'
+    }
+    if (-not ($all | Where-Object { $_.event -eq 'input_enqueue' -and $_.kind -eq 'left_click' -and [int]$_.x -eq 320 -and [int]$_.y -eq 400 })) {
+        throw 'I-01 未记录原始左键 input_enqueue (320,400)'
+    }
     Write-Host '[PASS] 直接动作：移动 (6,9)、技能 1 对目标 4 造成 187 伤害、waitidle 收尾'
+    Write-Host '[PASS] I-01 事件：map_load、battle_start、unit_move、unit_skill、input_enqueue'
 
     Write-Host '[PASS] I-02 逻辑层端到端测试通过'
 }

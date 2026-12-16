@@ -1,9 +1,10 @@
 /*
- * hp_hook.S - entry stub for FUN_00404c80 (HP apply).
+ * hp_hook.S - entry stubs for I-01/I-02 logic hooks.
  *
- * A 5-byte jump at 0x404c80 redirects here. Save all general registers and
- * flags, call hp_apply_log(this, damage), restore, execute the overwritten
- * original instruction (MOV EAX, FS:[0]), then jump back to 0x404c86.
+ * Each target has a 5-byte jump at its entry, overwriting the first one or two
+ * instructions. The stub saves all general registers and flags, calls a C
+ * logger with the original arguments, restores, executes the overwritten
+ * instructions, then jumps to the original next instruction.
  *
  * Stack layout after PUSHFD + PUSHAD (36 bytes pushed):
  *   [esp+ 0] EDI
@@ -16,7 +17,8 @@
  *   [esp+28] EAX
  *   [esp+32] EFLAGS
  *   [esp+36] return address
- *   [esp+40] damage (short)
+ *   [esp+40] first stack argument (or damage for hp_apply)
+ *   [esp+44] second stack argument
  */
     .text
     .globl _hp_apply_stub
@@ -34,3 +36,171 @@ _hp_apply_stub:
     /* original first instruction: MOV EAX, FS:[0] */
     .byte 0x64, 0xA1, 0x00, 0x00, 0x00, 0x00
     jmp *_g_hp_resume
+
+/* FUN_00409540(unit, short command_id): player ring command dispatcher. */
+    .globl _unit_command_stub
+_unit_command_stub:
+    pushfl
+    pushal
+    movl 24(%esp), %eax
+    movswl 40(%esp), %edx
+    pushl %edx
+    pushl %eax
+    call _unit_command_log
+    addl $8, %esp
+    popal
+    popfl
+    /* original: PUSH ESI; PUSH EDI; MOV DI, [ESP+0xC] */
+    .byte 0x56, 0x57, 0x66, 0x8B, 0x7C, 0x24, 0x0C
+    jmp *_g_command_resume
+
+/* FUN_00406000(unit, int *target_xy). */
+    .globl _unit_move_stub
+_unit_move_stub:
+    pushfl
+    pushal
+    movl 24(%esp), %eax
+    movl 40(%esp), %edx
+    pushl %edx
+    pushl %eax
+    call _unit_move_log
+    addl $8, %esp
+    popal
+    popfl
+    /* original: MOV EAX, [ESP+4]; PUSH ESI */
+    .byte 0x8B, 0x44, 0x24, 0x04, 0x56
+    jmp *_g_move_resume
+
+/* FUN_00406150(unit). */
+    .globl _unit_skill_stub
+_unit_skill_stub:
+    pushfl
+    pushal
+    movl 24(%esp), %eax
+    pushl %eax
+    call _unit_skill_log
+    addl $4, %esp
+    popal
+    popfl
+    /* original: MOV EAX, FS:[0] */
+    .byte 0x64, 0xA1, 0x00, 0x00, 0x00, 0x00
+    jmp *_g_cast_resume
+
+/* FUN_00408dc0(target, user, short item_id). */
+    .globl _unit_item_stub
+_unit_item_stub:
+    pushfl
+    pushal
+    movl 24(%esp), %eax
+    movl 40(%esp), %edx
+    movswl 44(%esp), %ecx
+    pushl %ecx
+    pushl %edx
+    pushl %eax
+    call _unit_item_log
+    addl $12, %esp
+    popal
+    popfl
+    /* original: PUSH -1; PUSH 0x004396E1 */
+    .byte 0x6A, 0xFF, 0x68, 0xE1, 0x96, 0x43, 0x00
+    jmp *_g_item_resume
+
+/* FUN_00409860(map_obj, char *map_name): common level/map loader. */
+    .globl _map_load_stub
+_map_load_stub:
+    pushfl
+    pushal
+    movl 24(%esp), %eax
+    movl 40(%esp), %edx
+    pushl %edx
+    pushl %eax
+    call _map_load_log
+    addl $8, %esp
+    popal
+    popfl
+    /* original: PUSH ESI; MOV ESI, ECX; AND WORD PTR [ESI], 0xFC00 */
+    .byte 0x56, 0x8B, 0xF1, 0x66, 0x81, 0x26, 0x00, 0xFC
+    jmp *_g_map_load_resume
+
+/* FUN_00404f20(unit, int amount): HP adjust (heal / full restore). */
+    .globl _hp_heal_stub
+_hp_heal_stub:
+    pushfl
+    pushal
+    movl 24(%esp), %eax
+    movl 40(%esp), %edx
+    pushl %edx
+    pushl %eax
+    call _hp_heal_log
+    addl $8, %esp
+    popal
+    popfl
+    /* original: MOV EAX, FS:[0] */
+    .byte 0x64, 0xA1, 0x00, 0x00, 0x00, 0x00
+    jmp *_g_hp_adjust_resume
+
+/* FUN_00405010(unit, int amount): MP/qi adjust (heal / full restore). */
+    .globl _mp_heal_stub
+_mp_heal_stub:
+    pushfl
+    pushal
+    movl 24(%esp), %eax
+    movl 40(%esp), %edx
+    pushl %edx
+    pushl %eax
+    call _mp_heal_log
+    addl $8, %esp
+    popal
+    popfl
+    /* original: MOV EAX, FS:[0] */
+    .byte 0x64, 0xA1, 0x00, 0x00, 0x00, 0x00
+    jmp *_g_mp_adjust_resume
+
+/* FUN_004117d0(script, char *payload): victory ending record. */
+    .globl _victory_stub
+_victory_stub:
+    pushfl
+    pushal
+    movl 24(%esp), %eax
+    movl 40(%esp), %edx
+    pushl %edx
+    pushl %eax
+    call _victory_log
+    addl $8, %esp
+    popal
+    popfl
+    /* original: PUSH -1; PUSH 0x00439841 */
+    .byte 0x6A, 0xFF, 0x68, 0x41, 0x98, 0x43, 0x00
+    jmp *_g_victory_resume
+
+/* FUN_00411a90(script, char *payload): failure ending record. */
+    .globl _defeat_stub
+_defeat_stub:
+    pushfl
+    pushal
+    movl 24(%esp), %eax
+    movl 40(%esp), %edx
+    pushl %edx
+    pushl %eax
+    call _defeat_log
+    addl $8, %esp
+    popal
+    popfl
+    /* original: PUSH -1; PUSH 0x0043985B */
+    .byte 0x6A, 0xFF, 0x68, 0x5B, 0x98, 0x43, 0x00
+    jmp *_g_defeat_resume
+
+/* FUN_0041ff40(input_mgr): append the current raw input event to the ring. */
+    .globl _input_enqueue_stub
+_input_enqueue_stub:
+    pushfl
+    pushal
+    movl 24(%esp), %eax
+    pushl %eax
+    call _input_enqueue_log
+    addl $4, %esp
+    popal
+    popfl
+    /* original: MOV AX, [ECX+0x38]; CMP AX, [ECX+0x3A] */
+    .byte 0x66, 0x8B, 0x41, 0x38, 0x66, 0x3B, 0x41, 0x3A
+    jmp *_g_input_resume
