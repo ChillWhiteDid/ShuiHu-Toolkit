@@ -1,4 +1,4 @@
-# ShuiHu 技能子项 / 朝向 / 动作块 —— 逆向定案
+﻿# ShuiHu 技能子项 / 朝向 / 动作块 —— 逆向定案
 
 > 目标：`WorkingDir\ShuiHu\ShuiHu\ShuiHu.org`（PE32 x86，SHA-256 `f892318b…b31787`）
 > 工具：REA / Ghidra 12.1.4（`analyze_function` / `procedure_pseudo_code` / `search_bytes` / `read_bytes` / `xrefs`）；

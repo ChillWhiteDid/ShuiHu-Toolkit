@@ -1,4 +1,4 @@
-# ShuiHu Win11 实现 × 逆向报告 一致性审阅
+﻿# ShuiHu Win11 实现 × 逆向报告 一致性审阅
 
 > **审阅对象**：`WorkingDir\ShuiHu\ShuiHu-Win11\src\core\{battle,skill,pabfile,anim,panelimg,stdfont}.c`（含契约头 `battle.h`/`anim.h`/`pabfile.h`），并抽查 `main.c`/`scene.c`/`manimg.c` 的集成点。
 > **对照报告**：`ShuiHu-战斗系统.md`、`ShuiHu-PAB脚本格式.md`、`ShuiHu-技能与朝向.md`；参考 `ShuiHu-PANEL压缩格式.md`、`ShuiHu-字体格式.md`、`ShuiHu-分析报告.md` §4.33。

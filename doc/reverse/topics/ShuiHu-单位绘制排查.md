@@ -1,4 +1,4 @@
-# ShuiHu 单位绘制排查：N03 两个 ACT 单位原版不绘制
+﻿# ShuiHu 单位绘制排查：N03 两个 ACT 单位原版不绘制
 
 - 目标：`WorkingDir\ShuiHu\ShuiHu\ShuiHu.org`（SHA-256 `f892318bd6119b42d2b9111298dc3055a02135c29329f80cb835387240b31787`，PE32 x86，ImageBase `0x400000`，文中地址均为 **VA**）
 - 分析工具：REA（`mcp__rea__*`，Ghidra 12.1.4 provider）为主；Ghidra 有函数空洞处用 `REA\tools\mingw\mingw32\bin\objdump.exe` 做字节级反汇编（文中标「非 REA」）

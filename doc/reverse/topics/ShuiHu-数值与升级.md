@@ -1,4 +1,4 @@
-# ShuiHu 数值与升级（段倍率 / 升级经验 / 状态图标坐标）
+﻿# ShuiHu 数值与升级（段倍率 / 升级经验 / 状态图标坐标）
 
 - 任务：task-22（T22 收口段倍率 / 升级经验 / 状态图标）
 - 目标：`WorkingDir\ShuiHu\ShuiHu\ShuiHu.org`（SHA-256 `f892318b…b31787`），数据 `Data\HUMAN.HUM` / `Data\MAN.LIB` / `Data\PANEL.LIB` / `Data\HEAD.LIB`

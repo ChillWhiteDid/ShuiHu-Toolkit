@@ -309,4 +309,4 @@ ShuiHu-Toolkit\
 - `Release` 构建已关闭 PDB；`build\build-editor.bat` 与 `dist\make-release.ps1` 会扫描二进制中的本机路径，失败即中止。
 - 本地 clone 后执行一次：`git config core.hooksPath .githooks`（Windows 下钩子会调用 `check-privacy.ps1`）。GitHub 上应把 `privacy` 检查设为 `main` 的必需状态检查。
 
-完整规则、图片 allowlist 更新流程与旧仓库/旧 Release 的残留风险见 [`doc/隐私与提交约束.md`](doc/隐私与提交约束.md)。
+完整规则与图片 allowlist 更新流程见 [`doc/隐私与提交约束.md`](doc/隐私与提交约束.md)。

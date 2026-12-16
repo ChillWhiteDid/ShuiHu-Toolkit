@@ -1,4 +1,4 @@
-# ShuiHu 技能字段 / 技能动作组 / 防御姿态 —— 收口报告
+﻿# ShuiHu 技能字段 / 技能动作组 / 防御姿态 —— 收口报告
 
 > 目标：`WorkingDir\ShuiHu\ShuiHu\ShuiHu.org`（PE32 x86，SHA-256 `f892318b…b31787`，Ghidra image base `0x400000`）
 > 工具：REA / Ghidra 12.1.4（`procedure_pseudo_code` / `procedure_assembly` / `procedure_callers` / `procedure_references` / `read_bytes` / `search_bytes`）；
@@ -521,7 +521,7 @@ AI/中立单位：回合结束时若已到达移动目标 → 自动进入防御
 | `FUN_00408AE0` + `FUN_0040D5D0` + `FUN_0040D680`（最小射程/范围显示/可命中目标检查） | REA `procedure_pseudo_code 0x408AE0/0x40D5D0/0x40D680` |
 | `FUN_00407930` case 3：`unit+0x88+unit+0x80+unit+0x86` | REA `procedure_pseudo_code 0x407930` |
 | `unit+0x86` / `unit+0x41` 访问点全集 | REA `search_bytes "86 86 00 00 00"`、`"0f bf ?? 41"`、`"66 8b ?? 41"`；全 `.text` 的 `+0x41]`/`+0x86]` 清单由 **非 REA** objdump 生成 |
-| 302 条技能子项字段统计 / `+0x06` `/`+0x10` 直方图 / 同技能多等级对照 | Python 只读解析 `Data\HUMAN.HUM`（`13+72*51+302*58=21201` 闭合） |
+| 302 条技能子项字段统计 / `+0x06` / `+0x10` 直方图 / 同技能多等级对照 | Python 只读解析 `Data\HUMAN.HUM`（`13+72*51+302*58=21201` 闭合） |
 | MAN.LIB 表A/表B、码 0 块校验、`skill+0x03` 全量对照 | Python 只读解析 `Data\MAN.LIB`（`51121168+72*8+1620*8+26021*19=51629103` 闭合） |
 | EFFECT.LIB 60 帧 / 998 条目 / 全码 4 | Python 只读解析 `Data\EFFECT.LIB`（`4334443+0+60*8+998*19=4353885` 闭合） |
 | `Sound` 目录 57 个数字音效 + `s*` 音效库 | `Get-ChildItem` 列目录（**非 REA**，纯文件系统取证） |

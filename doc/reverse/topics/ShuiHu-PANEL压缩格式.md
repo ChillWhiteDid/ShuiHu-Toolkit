@@ -1,4 +1,4 @@
-# ShuiHu PANEL.LIB / HEAD.LIB 像素压缩格式规格（format 1 / format 2）
+﻿# ShuiHu PANEL.LIB / HEAD.LIB 像素压缩格式规格（format 1 / format 2）
 
 - 版本：v1.0（2026-11-16）
 - 目标：`WorkingDir\ShuiHu\ShuiHu\ShuiHu.org`（SHA-256 `f892318bd6119b42d2b9111298dc3055a02135c29329f80cb835387240b31787`）

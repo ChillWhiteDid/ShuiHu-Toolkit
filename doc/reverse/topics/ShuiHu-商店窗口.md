@@ -1,4 +1,4 @@
-# ShuiHu 商店/菜单三窗口（交談 / 買 / 物品）原版取证
+﻿# ShuiHu 商店/菜单三窗口（交談 / 買 / 物品）原版取证
 
 - 目标：`%USERPROFILE%\Documents\Repository\REA\WorkingDir\ShuiHu\ShuiHu\ShuiHu.org`（PE32 x86，ImageBase `0x400000`，SHA-256 `f892318b…b31787`，Ghidra 12.1.4，REA 6.8.0）
 - 方法：REA/Ghidra 反编译与字节取证为主；Ghidra 的**函数空洞**区（`0x418CD0`、`0x418DA0`、`0x418A40`、`0x4195E0`、`0x41A100` 等）用 `tools\mingw\mingw32\bin\objdump.exe` 反汇编 + 直接读文件字节，本文中标「非 REA」。

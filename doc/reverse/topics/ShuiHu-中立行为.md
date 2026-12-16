@@ -1,4 +1,4 @@
-# ShuiHu 中立单位（team==1）行为定案
+﻿# ShuiHu 中立单位（team==1）行为定案
 
 > 状态：**v1.0（2026-11-17）**
 > 目标：`WorkingDir\ShuiHu\ShuiHu\ShuiHu.org`（PE32/x86，SHA-256 `f892318bd6119b42d2b9111298dc3055a02135c29329f80cb835387240b31787`）

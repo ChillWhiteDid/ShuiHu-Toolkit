@@ -1,7 +1,7 @@
 ﻿# 逻辑层 hook（DLL 注入）与行为修改可行性评估
 
-> 对象：`ShuiHu-Win11-Layer`（v2.1）；目标 `out\game\ShuiHu.exe`（311,296 B，SHA-256 `F892318BD6119B42D2B9111298DC3055A02135C29329F80CB835387240B31787`，= `ShuiHu_ORI\ShuiHu.EXE`）。
-> 日期：2026-12-15；方法：REA（Ghidra 12.1.4）核实目标函数与字节 + 对照 `世纪战略\ShiJiZhanLue-Win11-Toolkit` 的 P2.1 hook 架构 + 既有专题。
+> 对象：`ShuiHu-Toolkit`（v1.0）；目标 `out\game\ShuiHu.exe`（311,296 B，SHA-256 `F892318BD6119B42D2B9111298DC3055A02135C29329F80CB835387240B31787`，= `ShuiHu_ORI\ShuiHu.EXE`）。
+> 日期：2026-12-15；方法：REA（Ghidra 12.1.4）核实目标函数与字节 + 对照 `ShiJiZhanLue-Toolkit` 的 P2.1 hook 架构 + 既有专题。
 > 分级：`[观察]` 工具/数据直接可见；`[推断]` 由观察组合得出；`[未知]` 缺什么才能定。
 
 ## 0. 结论摘要
@@ -17,9 +17,9 @@
 
 ## 1. 世纪战略的做法 vs 水浒现状
 
-> 本节及下文提到的「世纪战略仓」文件（`shim\hook\*`、`shim\proxy\ddraw-proxy.c`、`build\build-hook.bat`、`config\tgs-hotkeys.ini`、`tools\hook-smoke.ps1`、`doc\shim\P2.1-hook模块.md` 等）均位于 `WorkingDir\世纪战略\ShiJiZhanLue-Win11-Toolkit\`；水浒仓的文件相对 `ShuiHu-Win11-Layer\`。
+> 本节及下文提到的「世纪战略仓」文件（`shim\hook\*`、`shim\proxy\ddraw-proxy.c`、`build\build-hook.bat`、`config\tgs-hotkeys.ini`、`tools\hook-smoke.ps1`、`doc\shim\P2.1-hook模块.md` 等）均位于 `ShiJiZhanLue-Toolkit\`；水浒仓的文件相对 `ShuiHu-Toolkit\`。
 
-| 维度 | 世纪战略（`ShiJiZhanLue-Win11-Toolkit` v2.1） | 水浒（`ShuiHu-Win11-Layer` v2.1） | 差异/可复用性 |
+| 维度 | 世纪战略（`ShiJiZhanLue-Toolkit` v1.0） | 水浒（`ShuiHu-Toolkit` v1.0） | 差异/可复用性 |
 |---|---|---|---|
 | 呈现层 | app-local `bin\ddraw.dll`（世纪战略仓 `shim\proxy\ddraw-proxy.c`） | `bin\ShuiHuDDraw.dll`（`shim\shim.c`，单文件） | 注入通道不同；水浒现通道已稳定 |
 | 注入方式 | Windows 优先加载游戏目录 `ddraw.dll` | HKCU 32 位视图 `CLSID_DirectDraw` → `ShuiHuDDraw.dll`（临时/常驻两种，白名单 exe 名） | 水浒不必改 app-local；COM 劫持已实测可用 |
