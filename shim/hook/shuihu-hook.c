@@ -71,6 +71,12 @@
 #define SH_FRAME_RESUME_RVA  0x000129E5u  /* after MOV ECX, 0x448900 */
 #define SH_FLOW_RVA          0x00001500u  /* next-level selection (victory/F11) */
 #define SH_FLOW_RESUME_RVA   0x00001507u  /* after PUSH -1; PUSH 0x00438FE3 */
+#define SH_BRANCH_RVA        0x00001660u  /* branch target loader (thiscall app, slot) */
+#define SH_BRANCH_RESUME_RVA 0x00001667u  /* after PUSH -1; PUSH 0x00439003 */
+#define SH_BGM_RVA           0x00023970u  /* BGM index -> runtime track table */
+#define SH_BGM_RESUME_RVA    0x00023975u  /* after MOV AL, [0x00447CB3] */
+#define SH_BGM_LAST_INDEX    141
+#define SH_LOADSAVE_RVA      0x00002580u  /* game save loader: FUN_00402580(slot) */
 #define SH_CHILD_HIT_RVA     0x00014290u  /* thiscall child rect hit test */
 #define SH_INPUT_MGR_GLOBAL_RVA 0x00048900u /* DAT_00448900 = input manager */
 #define SH_MOVE_RVA          0x00006000u  /* player move execution */
@@ -118,10 +124,14 @@
 #define SH_CMD_TIMER_MS      100u
 #define SH_CMD_FILE_NAME     L"logic-commands.txt"
 #define SH_FLOW_FILE_NAME    L"logic-flow.txt"
+#define SH_BRANCH_FILE_NAME  L"logic-flow-branch.txt"
 #define SH_LEVELS_FILE_NAME  L"logic-levels.txt"
 #define SH_LEVEL_NAME_MAX    96u
 #define SH_LEVEL_SLOTS_ORIG  76u
 #define SH_LEVEL_LIMIT_MAX   127u
+#define SH_FLOW_VAR_COUNT    16u
+#define SH_FLOW_VAR_NAME     32u
+#define SH_FLOW_VAR_VALUE    48u
 
 static HMODULE g_self = NULL;
 static FILE *g_log = NULL;
@@ -137,6 +147,9 @@ static int g_action_checks = 1;        /* logic_action_checks: turn+range checks
 static int g_flow_enabled = 0;         /* logic_flow: external next-level table */
 static int g_levels_enabled = 0;       /* logic_levels: override level table names */
 static int g_level_override_count = 0;
+static int g_flow_f11 = 1;             /* logic_flow_f11: apply flow table to F11 */
+static char g_flow_var_names[SH_FLOW_VAR_COUNT][SH_FLOW_VAR_NAME];
+static char g_flow_var_values[SH_FLOW_VAR_COUNT][SH_FLOW_VAR_VALUE];
 static int g_level_limit = SH_LEVEL_SLOTS_ORIG;
 static int g_level_expanded = 0;
 static char g_level_override_names[SH_LEVEL_LIMIT_MAX][SH_LEVEL_NAME_MAX];
@@ -173,6 +186,8 @@ void *g_defeat_resume = NULL;
 void *g_input_resume = NULL;
 void *g_frame_resume = NULL;
 void *g_flow_resume = NULL;
+void *g_branch_resume = NULL;
+void *g_bgm_resume = NULL;
 void hp_apply_log(void *unit, int damage);
 void hp_heal_log(void *unit, int amount);
 void mp_heal_log(void *unit, int amount);
@@ -185,7 +200,7 @@ void victory_log(void *script, const void *payload);
 void defeat_log(void *script, const void *payload);
 void input_enqueue_log(void *mgr);
 void frame_tick_log(void);
-void flow_next_log(void *app);
+void flow_next_log(void *app, unsigned long return_address);
 static int event_enabled(const char *event);
 static void rotate_log_locked(void);
 static void *get_battle(void);
@@ -260,6 +275,15 @@ static const unsigned char k_frame_sig[] = {
 static const unsigned char k_flow_sig[] = {
     0x6A, 0xFF, 0x68, 0xE3, 0x8F, 0x43, 0x00, 0x64
 };
+static const unsigned char k_branch_sig[] = {
+    0x6A, 0xFF, 0x68, 0x03, 0x90, 0x43, 0x00
+};
+static const unsigned char k_bgm_sig[] = {
+    0xA0, 0xB3, 0x7C, 0x44, 0x00
+};
+static const unsigned char k_loadsave_sig[] = {
+    0x6A, 0xFF, 0x68, 0x29, 0x91, 0x43, 0x00
+};
 
 typedef void (__attribute__((thiscall)) *PFN_SELECT_SKILL)(void *unit, unsigned short index);
 typedef void *(__attribute__((fastcall)) *PFN_GET_SKILL)(void *unit);
@@ -268,6 +292,9 @@ typedef void (__attribute__((thiscall)) *PFN_SET_ACTIVE)(void *battle, void *uni
 typedef void *( __attribute__((thiscall)) *PFN_GET_FRAME)(void *panel, int group, int frame);
 typedef int (__attribute__((thiscall)) *PFN_CHILD_HIT)(void *child);
 typedef void (__attribute__((thiscall)) *PFN_INPUT_ENQUEUE)(void *mgr, int code);
+typedef void (__attribute__((thiscall)) *PFN_BRANCH_LOAD)(void *app, int slot);
+typedef void (*PFN_BGM_PLAY)(int index, int mode);
+typedef int (*PFN_LOAD_SAVE)(int slot);
 typedef int (__attribute__((thiscall)) *PFN_ITEM_EFFECT)(void *target, void *user,
                                                          short item_id);
 
@@ -716,6 +743,21 @@ static int validate_target(HMODULE exe, char *why, size_t whycap)
         snprintf(why, whycap, "FUN_00401500 signature mismatch");
         return 0;
     }
+    if (memcmp((const unsigned char *)exe + SH_BRANCH_RVA,
+               k_branch_sig, sizeof(k_branch_sig)) != 0) {
+        snprintf(why, whycap, "FUN_00401660 signature mismatch");
+        return 0;
+    }
+    if (memcmp((const unsigned char *)exe + SH_BGM_RVA,
+               k_bgm_sig, sizeof(k_bgm_sig)) != 0) {
+        snprintf(why, whycap, "FUN_00423970 signature mismatch");
+        return 0;
+    }
+    if (memcmp((const unsigned char *)exe + SH_LOADSAVE_RVA,
+               k_loadsave_sig, sizeof(k_loadsave_sig)) != 0) {
+        snprintf(why, whycap, "FUN_00402580 signature mismatch");
+        return 0;
+    }
     return 1;
 }
 
@@ -732,6 +774,8 @@ extern void defeat_stub(void);
 extern void input_enqueue_stub(void);
 extern void frame_stub(void);
 extern void flow_stub(void);
+extern void branch_stub(void);
+extern void bgm_stub(void);
 
 static int install_hp_hook(HMODULE exe, char *why, size_t whycap)
 {
@@ -838,6 +882,12 @@ static int install_event_hooks(HMODULE exe, char *why, size_t whycap)
     if (!install_jump(exe, SH_FLOW_RVA, "next_level",
                       (void *)flow_stub, 7, &g_flow_resume,
                       SH_FLOW_RESUME_RVA, why, whycap)) return 0;
+    if (!install_jump(exe, SH_BRANCH_RVA, "branch_level",
+                      (void *)branch_stub, 7, &g_branch_resume,
+                      SH_BRANCH_RESUME_RVA, why, whycap)) return 0;
+    if (!install_jump(exe, SH_BGM_RVA, "bgm_play",
+                      (void *)bgm_stub, 5, &g_bgm_resume,
+                      SH_BGM_RESUME_RVA, why, whycap)) return 0;
     return 1;
 }
 
@@ -998,6 +1048,14 @@ static void load_event_config(void)
         if (_stricmp(value, "0") && _stricmp(value, "off") &&
             _stricmp(value, "false") && _stricmp(value, "no")) {
             g_flow_enabled = 1;
+        }
+    }
+
+    g_flow_f11 = 1;
+    if (read_ini_value("logic_flow_f11", value, sizeof(value)) && value[0]) {
+        if (!_stricmp(value, "0") || !_stricmp(value, "off") ||
+            !_stricmp(value, "false") || !_stricmp(value, "no")) {
+            g_flow_f11 = 0;
         }
     }
 
@@ -1471,10 +1529,79 @@ static void flow_level_name(unsigned slot, char *out, size_t cap)
     lstrcpynA(out, (LPCSTR)(uintptr_t)ptr, (int)cap);
 }
 
-/* Read bin\logic-flow.txt.  Each non-comment line is "from to" (decimal
- * level slots, optional "->").  The file is re-read at each transition so a
- * test can change the table without restarting the game. */
-static int flow_lookup(unsigned source, unsigned *target)
+/* Session-scoped flow variables.  The branch map can assign one on an applied
+ * branch, and the flowset command can set one for tests.  Names are stored
+ * case-insensitively; values are compared case-insensitively. */
+static const char *flow_var_get(const char *name)
+{
+    unsigned i;
+
+    if (!name || !name[0]) return NULL;
+    for (i = 0; i < SH_FLOW_VAR_COUNT; ++i) {
+        if (g_flow_var_names[i][0] &&
+            _stricmp(g_flow_var_names[i], name) == 0)
+            return g_flow_var_values[i];
+    }
+    return NULL;
+}
+
+static void flow_var_set(const char *name, const char *value)
+{
+    unsigned i;
+    int empty = -1;
+
+    if (!name || !name[0] || !value) return;
+    for (i = 0; i < SH_FLOW_VAR_COUNT; ++i) {
+        if (g_flow_var_names[i][0] &&
+            _stricmp(g_flow_var_names[i], name) == 0) {
+            lstrcpynA(g_flow_var_values[i], value, SH_FLOW_VAR_VALUE);
+            return;
+        }
+        if (!g_flow_var_names[i][0] && empty < 0) empty = (int)i;
+    }
+    if (empty < 0) return;
+    lstrcpynA(g_flow_var_names[empty], name, SH_FLOW_VAR_NAME);
+    lstrcpynA(g_flow_var_values[empty], value, SH_FLOW_VAR_VALUE);
+}
+
+/* Parse a "key=value" token; the value ends at whitespace or end-of-line. */
+static int parse_flow_kv(const char *p, char *key, size_t keycap,
+                         char *value, size_t valuecap)
+{
+    const char *eq;
+    size_t klen, vlen, i;
+
+    if (!p || !key || !value) return 0;
+    while (*p == ' ' || *p == '\t') ++p;
+    eq = strchr(p, '=');
+    if (!eq) return 0;
+    klen = (size_t)(eq - p);
+    vlen = 0;
+    while (p[klen + 1 + vlen] && p[klen + 1 + vlen] != ' ' &&
+           p[klen + 1 + vlen] != '\t' && p[klen + 1 + vlen] != '\r' &&
+           p[klen + 1 + vlen] != '\n' && p[klen + 1 + vlen] != '#' &&
+           p[klen + 1 + vlen] != ';') vlen++;
+    if (klen == 0 || vlen == 0 || klen >= keycap || vlen >= valuecap) return 0;
+    for (i = 0; i < klen; ++i) {
+        if (p[i] == ' ' || p[i] == '\t' || p[i] == '\r' || p[i] == '\n')
+            return 0;
+    }
+    memcpy(key, p, klen);
+    key[klen] = 0;
+    memcpy(value, p + klen + 1, vlen);
+    value[vlen] = 0;
+    return 1;
+}
+
+/* Read bin\logic-flow.txt.  Each non-comment line is "from to [condition]"
+ * (decimal level slots, optional "->").  A condition is "key=value":
+ *   trigger = f11 / victory / other  (built-in entry trigger)
+ *   any other key reads a session variable (see flow_var_get).
+ * Multiple lines may share a source; the first matching line wins.  The file
+ * is re-read at each transition so a test can change the table without
+ * restarting the game. */
+static int flow_lookup(unsigned source, const char *trigger_name,
+                       unsigned *target)
 {
     wchar_t path[MAX_PATH];
     FILE *f;
@@ -1495,6 +1622,9 @@ static int flow_lookup(unsigned source, unsigned *target)
         char *p = line;
         char *end;
         long from, to;
+        char key[SH_FLOW_VAR_NAME];
+        char value[SH_FLOW_VAR_VALUE];
+        int condition_ok = 1;
 
         if (first) {
             if ((unsigned char)p[0] == 0xEF &&
@@ -1515,13 +1645,30 @@ static int flow_lookup(unsigned source, unsigned *target)
         }
         to = strtol(p, &end, 10);
         if (end == p) continue;
+        p = end;
         if (from < 0 || (unsigned long)from >= (unsigned long)g_level_limit ||
             to < 0 || (unsigned long)to > (unsigned long)g_level_limit) continue;
-        if ((unsigned long)from == (unsigned long)source) {
-            *target = (unsigned)to;
-            found = 1;
-            break;
+        if ((unsigned long)from != (unsigned long)source) continue;
+        while (*p == ' ' || *p == '\t') ++p;
+        if (*p && *p != '\r' && *p != '\n' && *p != '#' && *p != ';') {
+            if (p[0] == '*' && (p[1] == 0 || p[1] == ' ' || p[1] == '\t' ||
+                                p[1] == '\r' || p[1] == '\n')) {
+                condition_ok = 1;
+            } else if (parse_flow_kv(p, key, sizeof(key), value, sizeof(value))) {
+                if (_stricmp(key, "trigger") == 0) {
+                    condition_ok = trigger_name && _stricmp(trigger_name, value) == 0;
+                } else {
+                    const char *v = flow_var_get(key);
+                    condition_ok = (v != NULL && _stricmp(v, value) == 0);
+                }
+            } else {
+                continue;
+            }
         }
+        if (!condition_ok) continue;
+        *target = (unsigned)to;
+        found = 1;
+        break;
     }
     fclose(f);
     return found;
@@ -1531,12 +1678,15 @@ static int flow_lookup(unsigned source, unsigned *target)
  * DAT_00448198+0x0A (PAB B = next level slot).  When logic_flow=1 and the
  * current level has a mapping, replace B in-place; otherwise leave the
  * original chain untouched. */
-__attribute__((used, noinline)) void flow_next_log(void *app)
+__attribute__((used, noinline)) void flow_next_log(void *app, unsigned long return_address)
 {
     void *pab = NULL;
     unsigned long ptr;
+    unsigned long ret_rva = 0;
     unsigned source, original_next, next, applied = 0;
-    char detail[1024];
+    int trigger = 0;  /* 0=other, 1=F11, 2=victory */
+    const char *trigger_name = "other";
+    char detail[1536];
     char src_name[96], orig_name[96], next_name[96];
     char src_json[192], orig_json[192], next_json[192];
 
@@ -1545,10 +1695,22 @@ __attribute__((used, noinline)) void flow_next_log(void *app)
     pab = (void *)(uintptr_t)ptr;
     if (!pab || IsBadReadPtr(pab, 0x10)) return;
 
+    if (return_address && g_exe_base) {
+        ret_rva = return_address - (unsigned long)(uintptr_t)g_exe_base;
+        if (ret_rva == 0x1C74ul) {
+            trigger = 1;
+            trigger_name = "f11";
+        } else if (ret_rva == 0x1CD3ul) {
+            trigger = 2;
+            trigger_name = "victory";
+        }
+    }
+
     source = read_u16(app, 0);
     original_next = read_u16(pab, 10);
     next = original_next;
-    if (source < (unsigned)g_level_limit && flow_lookup(source, &next) &&
+    if (!(trigger == 1 && !g_flow_f11) &&
+        source < (unsigned)g_level_limit && flow_lookup(source, trigger_name, &next) &&
         next <= (unsigned)g_level_limit) {
         write_u16(pab, 10, next);
         applied = 1;
@@ -1563,10 +1725,159 @@ __attribute__((used, noinline)) void flow_next_log(void *app)
     snprintf(detail, sizeof(detail),
              "\"source\":%u,\"source_name\":\"%s\",\"original_next\":%u,"
              "\"original_next_name\":\"%s\",\"next\":%u,\"next_name\":\"%s\","
-             "\"applied\":%u",
+             "\"applied\":%u,\"trigger\":\"%s\",\"call_site\":\"0x%08lX\"",
              source, src_json, original_next, orig_json,
-             next, next_json, applied);
+             next, next_json, applied, trigger_name, return_address);
     log_json_event("flow_next", detail);
+}
+
+/* Read bin\logic-flow-branch.txt.  Each non-comment line is
+ * "source original_target next_target [key=value]" (decimal slots, optional
+ * "->").  The current level calls FUN_00401660(app, original_target) for a
+ * branch destination; a matching line replaces the argument before the
+ * function, and an optional assignment updates a session flow variable. */
+static int branch_lookup(unsigned source, unsigned original_target,
+                         unsigned *target, char *assign_key,
+                         size_t assign_key_cap, char *assign_value,
+                         size_t assign_value_cap)
+{
+    wchar_t path[MAX_PATH];
+    FILE *f;
+    char line[256];
+    int first = 1;
+    int found = 0;
+
+    if (assign_key && assign_key_cap) assign_key[0] = 0;
+    if (assign_value && assign_value_cap) assign_value[0] = 0;
+    if (!g_bin_dir[0] || !target) return 0;
+    if (!bin_file_path(SH_BRANCH_FILE_NAME, path, MAX_PATH)) return 0;
+    f = _wfopen(path, L"rb");
+    if (!f) return 0;
+    while (fgets(line, sizeof(line), f)) {
+        char *p = line;
+        char *end;
+        long from, original, to;
+
+        if (first) {
+            if ((unsigned char)p[0] == 0xEF &&
+                (unsigned char)p[1] == 0xBB &&
+                (unsigned char)p[2] == 0xBF) p += 3;
+            first = 0;
+        }
+        while (*p == ' ' || *p == '\t') ++p;
+        if (*p == 0 || *p == '#' || *p == ';' ||
+            *p == '\r' || *p == '\n') continue;
+        from = strtol(p, &end, 10);
+        if (end == p) continue;
+        p = end;
+        while (*p == ' ' || *p == '\t') ++p;
+        if (p[0] == '-' && p[1] == '>') {
+            p += 2;
+            while (*p == ' ' || *p == '\t') ++p;
+        }
+        original = strtol(p, &end, 10);
+        if (end == p) continue;
+        p = end;
+        while (*p == ' ' || *p == '\t') ++p;
+        if (p[0] == '-' && p[1] == '>') {
+            p += 2;
+            while (*p == ' ' || *p == '\t') ++p;
+        }
+        to = strtol(p, &end, 10);
+        if (end == p) continue;
+        p = end;
+        if (from < 0 || (unsigned long)from >= (unsigned long)g_level_limit ||
+            original < 0 || (unsigned long)original >= (unsigned long)g_level_limit ||
+            to < 0 || (unsigned long)to >= (unsigned long)g_level_limit) continue;
+        if ((unsigned long)from == (unsigned long)source &&
+            (unsigned long)original == (unsigned long)original_target) {
+            while (*p == ' ' || *p == '\t') ++p;
+            if (*p && *p != '\r' && *p != '\n' && *p != '#' && *p != ';') {
+                char key[SH_FLOW_VAR_NAME];
+                char value[SH_FLOW_VAR_VALUE];
+                if (parse_flow_kv(p, key, sizeof(key), value, sizeof(value))) {
+                    if (assign_key && assign_key_cap)
+                        lstrcpynA(assign_key, key, (int)assign_key_cap);
+                    if (assign_value && assign_value_cap)
+                        lstrcpynA(assign_value, value, (int)assign_value_cap);
+                }
+            }
+            *target = (unsigned)to;
+            found = 1;
+            break;
+        }
+    }
+    fclose(f);
+    return found;
+}
+
+/* Called from the FUN_00401660 entry stub.  ECX carries the App pointer and
+ * the branch target is the stack argument at [esp+4]. */
+int flow_branch_target(void *app, int original_target)
+{
+    unsigned source = 0, original, next;
+    unsigned applied = 0;
+    int assign_ok = 0;
+    char assign_key[SH_FLOW_VAR_NAME] = {0};
+    char assign_value[SH_FLOW_VAR_VALUE] = {0};
+    char assign[SH_FLOW_VAR_NAME + SH_FLOW_VAR_VALUE + 2];
+    char assign_json[256];
+    char src_name[96], orig_name[96], next_name[96];
+    char src_json[192], orig_json[192], next_json[192];
+    char detail[1536];
+
+    if (!g_flow_enabled || !app || !g_exe_base) return original_target;
+    if (IsBadReadPtr(app, 4)) return original_target;
+    source = read_u16(app, 0);
+    original = (unsigned)original_target;
+    next = original;
+    if (original_target >= 0 &&
+        branch_lookup(source, original, &next, assign_key, sizeof(assign_key),
+                      assign_value, sizeof(assign_value))) {
+        applied = 1;
+        if (assign_key[0]) {
+            const char *stored;
+            flow_var_set(assign_key, assign_value);
+            stored = flow_var_get(assign_key);
+            if (stored && _stricmp(stored, assign_value) == 0) assign_ok = 1;
+        }
+    } else {
+        next = original;
+    }
+
+    flow_level_name(source, src_name, sizeof(src_name));
+    flow_level_name(original, orig_name, sizeof(orig_name));
+    flow_level_name(next, next_name, sizeof(next_name));
+    json_escape(src_name, src_json, sizeof(src_json));
+    json_escape(orig_name, orig_json, sizeof(orig_json));
+    json_escape(next_name, next_json, sizeof(next_json));
+    assign[0] = 0;
+    if (applied && assign_key[0])
+        snprintf(assign, sizeof(assign), "%s=%s", assign_key, assign_value);
+    json_escape(assign, assign_json, sizeof(assign_json));
+    snprintf(detail, sizeof(detail),
+             "\"source\":%u,\"source_name\":\"%s\","
+             "\"original_target\":%u,\"original_target_name\":\"%s\","
+             "\"next\":%u,\"next_name\":\"%s\",\"applied\":%u,\"assign\":\"%s\","
+             "\"assign_ok\":%d",
+             source, src_json, original, orig_json,
+             next, next_json, applied, assign_json, assign_ok);
+    log_json_event("flow_branch", detail);
+    return applied ? (int)next : original_target;
+}
+
+/* Called from the FUN_00423970 stub.  The music.ini-derived table has entries
+ * 1..141; FUN_00423970 itself performs no upper-bound check. */
+int bgm_clamp_log(int index)
+{
+    if (index > SH_BGM_LAST_INDEX) {
+        char detail[128];
+        snprintf(detail, sizeof(detail),
+                 "\"requested\":%d,\"applied\":%d", index, SH_BGM_LAST_INDEX);
+        log_json_event("bgm_clamp", detail);
+        return SH_BGM_LAST_INDEX;
+    }
+    return index;
 }
 
 void unit_command_log(void *unit, int command_id)
@@ -2314,6 +2625,60 @@ static int cmd_do_f11(char *detail, size_t cap)
     fn(mgr, 0x145);
     snprintf(detail, cap, "code=0x145 level=%u", read_u16(script, 0x0A));
     return 1;
+}
+
+static int cmd_do_branch(unsigned slot, char *detail, size_t cap)
+{
+    void *app = get_app();
+    void *script = get_script();
+    PFN_BRANCH_LOAD fn;
+
+    if (!app) {
+        snprintf(detail, cap, "no app");
+        return 0;
+    }
+    if (!script) {
+        snprintf(detail, cap, "no level loaded");
+        return 0;
+    }
+    if (slot >= (unsigned)g_level_limit) {
+        snprintf(detail, cap, "slot %u outside level_limit %d", slot, g_level_limit);
+        return 0;
+    }
+    fn = (PFN_BRANCH_LOAD)((unsigned char *)g_exe_base + SH_BRANCH_RVA);
+    fn(app, (int)slot);
+    snprintf(detail, cap, "original_target=%u level=%u", slot, read_u16(app, 0));
+    return 1;
+}
+
+static int cmd_do_bgm(unsigned index, char *detail, size_t cap)
+{
+    PFN_BGM_PLAY fn;
+
+    if (index > 255) {
+        snprintf(detail, cap, "index %u outside 0..255", index);
+        return 0;
+    }
+    fn = (PFN_BGM_PLAY)((unsigned char *)g_exe_base + SH_BGM_RVA);
+    fn((int)index, 1);
+    snprintf(detail, cap, "requested=%u applied=%u", index,
+             index > (unsigned)SH_BGM_LAST_INDEX ? (unsigned)SH_BGM_LAST_INDEX : index);
+    return 1;
+}
+
+static int cmd_do_loadsave(unsigned slot, char *detail, size_t cap)
+{
+    PFN_LOAD_SAVE fn;
+    int ret;
+
+    if (slot > 9) {
+        snprintf(detail, cap, "slot %u outside 0..9", slot);
+        return 0;
+    }
+    fn = (PFN_LOAD_SAVE)((unsigned char *)g_exe_base + SH_LOADSAVE_RVA);
+    ret = fn((int)slot);
+    snprintf(detail, cap, "slot=%u ret=%d", slot, ret);
+    return ret == 1;
 }
 
 static int cmd_do_select(unsigned ui, char *detail, size_t cap)
@@ -3090,6 +3455,55 @@ static void execute_command_line(char *line)
             log_command_result(cmd, 1, detail);
         else
             log_command_result(cmd, 0, detail);
+    } else if (!_stricmp(cmd, "branch")) {
+        if (sscanf(line, "%*63s %d", &a) != 1) {
+            log_command_result(cmd, 0, "usage: branch <slot>");
+            return;
+        }
+        if (a < 0 || (unsigned)a >= (unsigned)g_level_limit) {
+            log_command_result(cmd, 0, "branch target outside level_limit");
+            return;
+        }
+        if (cmd_do_branch((unsigned)a, detail, sizeof(detail)))
+            log_command_result(cmd, 1, detail);
+        else
+            log_command_result(cmd, 0, detail);
+    } else if (!_stricmp(cmd, "bgm")) {
+        if (sscanf(line, "%*63s %d", &a) != 1) {
+            log_command_result(cmd, 0, "usage: bgm <index>");
+            return;
+        }
+        if (a < 0) {
+            log_command_result(cmd, 0, "bgm index must be >= 0");
+            return;
+        }
+        if (cmd_do_bgm((unsigned)a, detail, sizeof(detail)))
+            log_command_result(cmd, 1, detail);
+        else
+            log_command_result(cmd, 0, detail);
+    } else if (!_stricmp(cmd, "flowset")) {
+        char key[SH_FLOW_VAR_NAME];
+        char value[SH_FLOW_VAR_VALUE];
+        if (sscanf(line, "%*63s %31s %47s", key, value) != 2) {
+            log_command_result(cmd, 0, "usage: flowset <name> <value>");
+            return;
+        }
+        flow_var_set(key, value);
+        snprintf(detail, sizeof(detail), "name=%s value=%s", key, value);
+        log_command_result(cmd, 1, detail);
+    } else if (!_stricmp(cmd, "loadsave")) {
+        if (sscanf(line, "%*63s %d", &a) != 1) {
+            log_command_result(cmd, 0, "usage: loadsave <slot>");
+            return;
+        }
+        if (a < 0 || a > 9) {
+            log_command_result(cmd, 0, "save slot outside 0..9");
+            return;
+        }
+        if (cmd_do_loadsave((unsigned)a, detail, sizeof(detail)))
+            log_command_result(cmd, 1, detail);
+        else
+            log_command_result(cmd, 0, detail);
     } else if (!_stricmp(cmd, "button")) {
         char name[64];
         const SH_BUTTON_ALIAS *hit = NULL;
@@ -3550,17 +3964,18 @@ __declspec(dllexport) int __cdecl ShuiHuHook_Init(void)
     g_initialized = 1;
     resolve_shim_api();
     {
-        char installed[768];
+        char installed[1024];
         snprintf(installed, sizeof(installed),
                  "\"hook\":\"hp_apply\",\"site\":\"0x404C80\",\"resume\":\"0x404C86\","
                  "\"i01\":\"hp_apply+hp_heal+mp_heal+input_enqueue+unit_command+"
                  "unit_move+unit_skill+unit_item+map_load+victory+defeat+turn+scene+frame_poll\","
                  "\"events_mask\":%u,\"log_limit_kb\":%lu,\"action_checks\":%d,"
-                 "\"i02\":\"line-commands+wait+select+button+ring+f11+useitem+teleport+shop-buttons+menu+config+ui\","
-                 "\"i03\":\"flow-next+level-table\",\"flow_enabled\":%d,"
+                 "\"i02\":\"line-commands+wait+select+button+ring+f11+useitem+teleport+shop-buttons+menu+config+ui+flowset+loadsave\","
+                 "\"i03\":\"flow-next+level-table+branch+bgm-clamp+flow-cond\",\"flow_enabled\":%d,"
+                 "\"flow_f11\":%d,"
                  "\"level_overrides\":%d,\"level_limit\":%d,\"level_expanded\":%d",
                  g_event_mask, (unsigned long)(g_log_limit / 1024u),
-                 g_action_checks, g_flow_enabled, g_level_override_count,
+                 g_action_checks, g_flow_enabled, g_flow_f11, g_level_override_count,
                  g_level_limit, g_level_expanded);
         log_json_event("hook_installed", installed);
     }

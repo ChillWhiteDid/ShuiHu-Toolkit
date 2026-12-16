@@ -222,12 +222,47 @@ _frame_stub:
 _flow_stub:
     pushfl
     pushal
-    movl 24(%esp), %eax
+    movl 24(%esp), %eax        /* saved ECX = App */
+    movl 36(%esp), %edx        /* caller return address (F11 vs victory) */
+    pushl %edx                 /* second C argument */
     pushl %eax
     call _flow_next_log
-    addl $4, %esp
+    addl $8, %esp
     popal
     popfl
     /* original: PUSH -1; PUSH 0x00438FE3 */
     .byte 0x6A, 0xFF, 0x68, 0xE3, 0x8F, 0x43, 0x00
     jmp *_g_flow_resume
+
+/* FUN_00401660(App*, int slot): branch target loader. ECX=App, [esp+4]=slot. */
+    .globl _branch_stub
+_branch_stub:
+    pushfl
+    pushal
+    movl 40(%esp), %eax
+    pushl %eax
+    pushl %ecx
+    call _flow_branch_target
+    addl $8, %esp
+    movl %eax, 40(%esp)
+    popal
+    popfl
+    /* original: PUSH -1; PUSH 0x00439003 */
+    .byte 0x6A, 0xFF, 0x68, 0x03, 0x90, 0x43, 0x00
+    jmp *_g_branch_resume
+
+/* FUN_00423970(int index, int mode): cdecl BGM play. */
+    .globl _bgm_stub
+_bgm_stub:
+    pushfl
+    pushal
+    movl 40(%esp), %eax
+    pushl %eax
+    call _bgm_clamp_log
+    addl $4, %esp
+    movl %eax, 40(%esp)
+    popal
+    popfl
+    /* original: MOV AL, [0x00447CB3] */
+    .byte 0xA0, 0xB3, 0x7C, 0x44, 0x00
+    jmp *_g_bgm_resume
