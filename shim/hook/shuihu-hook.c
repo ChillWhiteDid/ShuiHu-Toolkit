@@ -55,6 +55,7 @@
 #define SH_COMMAND_RESUME_RVA 0x00009547u
 #define SH_EXEC_CMD_RVA      0x00009690u  /* player command executor */
 #define SH_SELECT_SKILL_RVA  0x00008A70u  /* select skill by index */
+#define SH_GET_SKILL_RVA     0x00008A50u  /* current-skill record lookup */
 #define SH_VICTORY_RVA       0x000117D0u  /* PAB 0x1D: victory ending */
 #define SH_VICTORY_RESUME_RVA 0x000117D7u
 #define SH_DEFEAT_RVA        0x00011A90u  /* PAB 0x1E: failure ending */
@@ -62,6 +63,9 @@
 #define SH_INPUT_QUEUE_RVA    0x0001FF40u  /* input ring append (0x420290 calls this) */
 #define SH_INPUT_QUEUE_RESUME_RVA 0x0001FF48u
 #define SH_INPUT_ENQUEUE_RVA  0x00020290u  /* input wrapper (ECX=mgr, code) */
+#define SH_FRAME_RVA         0x000129E0u  /* idle/frame update: input poll -> game tick -> UI */
+#define SH_FRAME_RESUME_RVA  0x000129E5u  /* after MOV ECX, 0x448900 */
+#define SH_CHILD_HIT_RVA     0x00014290u  /* thiscall child rect hit test */
 #define SH_INPUT_MGR_GLOBAL_RVA 0x00048900u /* DAT_00448900 = input manager */
 #define SH_MOVE_RVA          0x00006000u  /* player move execution */
 #define SH_MOVE_RESUME_RVA   0x00006005u
@@ -80,7 +84,29 @@
 #define SH_SCRIPT_GLOBAL_RVA 0x00048198u  /* DAT_00448198 = active PAB script object */
 #define SH_UI_MGR_RVA        0x00048288u  /* DAT_00448288 = root UI manager */
 #define SH_PANEL_MGR_RVA     0x000482B0u  /* DAT_004482B0 = PANEL frame manager */
+#define SH_CFG_SCROLL_RVA    0x00047CB0u  /* game.ini SCROLLSPEED */
+#define SH_CFG_SOUND_RVA     0x00047CA8u  /* game.ini SOUND (low byte) */
+#define SH_CFG_VOICE_RVA     0x00047CA9u  /* game.ini VOICE (high byte) */
+#define SH_CFG_MIDI_RVA      0x00047CB3u  /* game.ini MIDI */
+#define SH_CFG_SAVE_RVA      0x00047CACu  /* game.ini SAVE */
+#define SH_CFG_VIEWENEMY_RVA 0x00047D7Cu  /* game.ini VIEWENEMY */
 #define SH_RING_VTABLE_RVA   0x0003B980u  /* command ring vtable */
+#define SH_LEVEL_VTABLE_RVA  0x0003BFA8u  /* level object (7-button HUD/menu) */
+#define SH_SHOP_VTABLE_RVA   0x0003BA5Cu  /* shop buy-list window */
+#define SH_ITEMS_VTABLE_RVA  0x0003BFECu  /* inventory/items window */
+#define SH_SYSTEM_VTABLE_RVA 0x0003BB74u  /* system-options window */
+#define SH_TEXT_VTABLE_RVA   0x0003C03Cu  /* text box (talk/greeting) */
+#define SH_DETAIL_VTABLE_RVA 0x0003BEACu  /* goods detail window */
+#define SH_FORGE_VTABLE_RVA  0x0003BF00u  /* blacksmith 打鐵 window */
+#define SH_PAWN_VTABLE_RVA   0x0003BF54u  /* pawn 典當 window */
+#define SH_SAVE_VTABLE_RVA   0x0003BE68u  /* in-game save/load slot list */
+#define SH_LOAD_VTABLE_RVA   0x0003BD0Cu  /* load slot list (title and in-game) */
+#define SH_TITLE_VTABLE_RVA  0x0003BBFCu  /* title screen object */
+#define SH_SCENE_VTABLE_RVA  0x0003B7B0u  /* scene view */
+#define SH_BATTLE_VIEW_VTABLE_RVA 0x0003B93Cu /* battle map view */
+#define SH_STATUS_VTABLE_RVA 0x0003BC84u  /* unit status panel */
+#define SH_CONDITION_VTABLE_RVA 0x0003BB30u /* battle condition panel */
+#define SH_NARRATION_VTABLE_RVA 0x0003C108u /* global bottom narration text box */
 #define SH_CMD_TIMER_ID      0x5A18u
 #define SH_CMD_TIMER_MS      100u
 #define SH_CMD_FILE_NAME     L"logic-commands.txt"
@@ -95,6 +121,7 @@ static wchar_t g_log_rot_path[MAX_PATH];
 static size_t g_log_bytes = 0;
 static size_t g_log_limit = 8u * 1024u * 1024u;
 static unsigned g_event_mask = 0x0Fu;  /* ui|unit|battle|flow; all by default */
+static int g_action_checks = 1;        /* logic_action_checks: turn+range checks */
 static LONG g_seq = 0;
 static int g_initialized = 0;
 static HMODULE g_exe_base = NULL;
@@ -124,6 +151,7 @@ void *g_map_load_resume = NULL;
 void *g_victory_resume = NULL;
 void *g_defeat_resume = NULL;
 void *g_input_resume = NULL;
+void *g_frame_resume = NULL;
 void hp_apply_log(void *unit, int damage);
 void hp_heal_log(void *unit, int amount);
 void mp_heal_log(void *unit, int amount);
@@ -135,10 +163,14 @@ void map_load_log(void *map_obj, const char *map_name);
 void victory_log(void *script, const void *payload);
 void defeat_log(void *script, const void *payload);
 void input_enqueue_log(void *mgr);
+void frame_tick_log(void);
 static int event_enabled(const char *event);
 static void rotate_log_locked(void);
 static void *get_battle(void);
 static void *get_app(void);
+static const char *ui_window_name(unsigned vtable);
+static const char *shop_mode_name(unsigned submenu);
+static void *find_visible_ui_control(unsigned vtable_rva);
 static VOID CALLBACK command_timer_proc(HWND hwnd, UINT msg, UINT_PTR id, DWORD time);
 
 static const unsigned char k_hp_apply_sig[] = {
@@ -200,11 +232,16 @@ static const unsigned char k_input_queue_sig[] = {
 static const unsigned char k_input_enqueue_sig[] = {
     0x8B, 0x44, 0x24, 0x04, 0x89, 0x41, 0x3C, 0xE8
 };
+static const unsigned char k_frame_sig[] = {
+    0xB9, 0x00, 0x89, 0x44, 0x00  /* MOV ECX, 0x00448900 */
+};
 
 typedef void (__attribute__((thiscall)) *PFN_SELECT_SKILL)(void *unit, unsigned short index);
+typedef void *(__attribute__((fastcall)) *PFN_GET_SKILL)(void *unit);
 typedef int (__attribute__((fastcall)) *PFN_EXEC_CMD)(void *unit);
 typedef void (__attribute__((thiscall)) *PFN_SET_ACTIVE)(void *battle, void *unit);
 typedef void *( __attribute__((thiscall)) *PFN_GET_FRAME)(void *panel, int group, int frame);
+typedef int (__attribute__((thiscall)) *PFN_CHILD_HIT)(void *child);
 typedef void (__attribute__((thiscall)) *PFN_INPUT_ENQUEUE)(void *mgr, int code);
 typedef int (__attribute__((thiscall)) *PFN_ITEM_EFFECT)(void *target, void *user,
                                                          short item_id);
@@ -643,6 +680,11 @@ static int validate_target(HMODULE exe, char *why, size_t whycap)
         snprintf(why, whycap, "FUN_00420290 signature mismatch");
         return 0;
     }
+    if (memcmp((const unsigned char *)exe + SH_FRAME_RVA,
+               k_frame_sig, sizeof(k_frame_sig)) != 0) {
+        snprintf(why, whycap, "FUN_004129e0 signature mismatch");
+        return 0;
+    }
     return 1;
 }
 
@@ -657,6 +699,7 @@ extern void map_load_stub(void);
 extern void victory_stub(void);
 extern void defeat_stub(void);
 extern void input_enqueue_stub(void);
+extern void frame_stub(void);
 
 static int install_hp_hook(HMODULE exe, char *why, size_t whycap)
 {
@@ -757,6 +800,9 @@ static int install_event_hooks(HMODULE exe, char *why, size_t whycap)
     if (!install_jump(exe, SH_INPUT_QUEUE_RVA, "input_enqueue",
                       (void *)input_enqueue_stub, 8, &g_input_resume,
                       SH_INPUT_QUEUE_RESUME_RVA, why, whycap)) return 0;
+    if (!install_jump(exe, SH_FRAME_RVA, "frame_tick",
+                      (void *)frame_stub, 5, &g_frame_resume,
+                      SH_FRAME_RESUME_RVA, why, whycap)) return 0;
     return 1;
 }
 
@@ -901,6 +947,14 @@ static void load_event_config(void)
                 if (kb > 1048576ul) kb = 1048576ul;
                 g_log_limit = (size_t)kb * 1024u;
             }
+        }
+    }
+
+    g_action_checks = 1;
+    if (read_ini_value("logic_action_checks", value, sizeof(value)) && value[0]) {
+        if (!_stricmp(value, "0") || !_stricmp(value, "off") ||
+            !_stricmp(value, "false") || !_stricmp(value, "no")) {
+            g_action_checks = 0;
         }
     }
 }
@@ -1165,6 +1219,13 @@ static void poll_game_state(void)
     last_camp = camp;
 }
 
+/* Called from the frame-entry stub.  Captures camp/scene transitions at frame
+ * rate instead of only at the 100 ms command timer. */
+__attribute__((used, noinline)) void frame_tick_log(void)
+{
+    poll_game_state();
+}
+
 void unit_command_log(void *unit, int command_id)
 {
     char actor[768];
@@ -1359,16 +1420,164 @@ void defeat_log(void *script, const void *payload)
 
 static const char *input_kind(int code)
 {
+    static const char *const fkeys[] = {
+        "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10"
+    };
+
     if (code == 0xF10Cu) return "left_click";
     if (code == 0xF10Du) return "right_click";
     if (code == 0x145) return "f11_load";
+    if (code == 0x146) return "f12";
+    if (code == 0x1070) return "screenshot";
+    if (code == 0x210) return "left_ctrl";
+    if (code == 0x220) return "left_shift";
+    if (code == 0x240) return "left_alt";
+    if (code == 0x302) return "num_lock";
+    if (code == 0x303) return "scroll_lock";
+    if (code == 0x304) return "caps_lock";
+    if (code == 0x1B) return "escape";
+    if (code == 0x0D) return "enter";
+    if (code == 0x0A) return "line_feed";
+    if (code == 0x09) return "tab";
+    if (code == 0x08) return "backspace";
+    if (code == 0x20) return "space";
+    if (code == 0xC7) return "home";
+    if (code == 0xC9) return "page_up";
+    if (code == 0xCA) return "keypad_subtract";
+    if (code == 0xCE) return "keypad_add";
+    if (code == 0xCF) return "end";
+    if (code == 0xD1) return "page_down";
+    if (code == 0xD2) return "insert";
+    if (code == 0xD3) return "delete";
+    if (code == 0x148) return "up";
+    if (code == 0x14B) return "left";
+    if (code == 0x14C) return "keypad_center";
+    if (code == 0x14D) return "right";
+    if (code == 0x150) return "down";
+    if (code >= 0x13B && code <= 0x144) return fkeys[code - 0x13B];
     if (code > 0 && code < 0x100) return "char";
     return "other";
 }
 
+static void ui_context_json(char *out, size_t cap)
+{
+    void *level = find_visible_ui_control(SH_LEVEL_VTABLE_RVA);
+    void *ring = find_visible_ui_control(SH_RING_VTABLE_RVA);
+    const char *mode = "none";
+    const char *over_name = "none";
+    int ring_sub = 0;
+
+    if (level) {
+        void *over = (void *)(uintptr_t)read_u32(level, 0x2C);
+        mode = shop_mode_name(read_u16(level, 0x4A));
+        if (over && !IsBadReadPtr(over, 4))
+            over_name = ui_window_name(read_u32(over, 0));
+    }
+    if (ring) ring_sub = read_u32(ring, 0x2C) != 0 ? 1 : 0;
+    snprintf(out, cap,
+             "\"mode\":\"%s\",\"over_name\":\"%s\",\"ring\":%d,"
+             "\"ring_subwindow\":%d",
+             mode, over_name, ring ? 1 : 0, ring_sub);
+}
+
+static int child_manager_children(void *mgr, void **array_out,
+                                  unsigned *count_out)
+{
+    void *array;
+    unsigned count;
+
+    if (!mgr || IsBadReadPtr(mgr, 0x10)) return 0;
+    count = read_u16(mgr, 4);
+    array = (void *)(uintptr_t)read_u32(mgr, 8);
+    if (!array || count == 0 || count > 64 ||
+        IsBadReadPtr(array, count * 4))
+        return 0;
+    *array_out = array;
+    *count_out = count;
+    return 1;
+}
+
+/* Level main/submenu buttons use the 0x26-byte child control class:
+ * base pointer at +0, id at +0x21, visible at +0x24, rect at +0x10..+0x16.
+ * FUN_00414290 is the game's pure child-rectangle hit test (it compares the
+ * control rect against DAT_004488F8/FC and also applies the base offset). */
+static int level_menu_hit_id(void *level, unsigned *submenu_out)
+{
+    unsigned submenu;
+    void *mgr, *array = NULL;
+    unsigned count = 0, i;
+    int hit = -1;
+    PFN_CHILD_HIT hit_fn;
+
+    if (!g_exe_base || !level || IsBadReadPtr(level, 0x50)) return -1;
+    submenu = read_u16(level, 0x4A);
+    mgr = (void *)(uintptr_t)read_u32(level,
+                                      submenu == 0xFFFFu ? 0x28 : 0x4Cu);
+    if (!child_manager_children(mgr, &array, &count)) return -1;
+    hit_fn = (PFN_CHILD_HIT)((unsigned char *)g_exe_base + SH_CHILD_HIT_RVA);
+    for (i = 0; i < count; ++i) {
+        void *child = (void *)(uintptr_t)read_u32(array, i * 4);
+        void *base;
+
+        if (!child || IsBadReadPtr(child, 0x26)) continue;
+        if (!read_u8(child, 0x24)) continue;
+        base = (void *)(uintptr_t)read_u32(child, 0);
+        if (base && IsBadReadPtr(base, 8)) continue;
+        if (hit_fn(child)) hit = (int)read_u16(child, 0x21);
+    }
+    if (submenu_out) *submenu_out = submenu;
+    return hit;
+}
+
+static const char *level_button_name(unsigned submenu, int id)
+{
+    if (id < 0) return "none";
+    if (submenu == 0xFFFFu) {
+        switch (id) {
+        case 0: return "shop_hotel";
+        case 1: return "shop_weapon";
+        case 2: return "shop_blacksmith";
+        case 3: return "shop_medicine";
+        case 4: return "shop_pawn";
+        case 10: return "level_leave";
+        case 11: return "system_options";
+        default: return "level_button";
+        }
+    }
+    switch (id) {
+    case 5: return submenu == 0 ? "hotel_talk" : "talk";
+    case 6: return "shop_items";
+    case 7: return submenu == 4 ? "pawn_trade" : "button_7";
+    case 8: return submenu == 2 ? "blacksmith_forge" : "button_8";
+    case 9: return "shop_buy";
+    case 10: return submenu == 0 ? "hotel_leave" : "shop_leave";
+    default: return "shop_button";
+    }
+}
+
+static void input_hit_json(char *out, size_t cap, int code)
+{
+    void *level;
+    unsigned submenu = 0;
+    int id;
+
+    out[0] = '\0';
+    if (code != 0xF10Cu) return;
+    level = find_visible_ui_control(SH_LEVEL_VTABLE_RVA);
+    if (!level || read_u32(level, 0x2C) != 0) return;
+    if (find_visible_ui_control(SH_RING_VTABLE_RVA)) return;
+    id = level_menu_hit_id(level, &submenu);
+    if (id < 0) {
+        snprintf(out, cap, ",\"hit\":\"none\"");
+        return;
+    }
+    snprintf(out, cap, ",\"hit\":\"%s\",\"hit_id\":%d",
+             level_button_name(submenu, id), id);
+}
+
 void input_enqueue_log(void *mgr)
 {
-    char ctx[256], detail[768];
+    char ctx[256], uictx[256], hitctx[128], detail[1024];
     int x = -1, y = -1, code = -1;
 
     if (!g_log) return;
@@ -1378,11 +1587,13 @@ void input_enqueue_log(void *mgr)
         y = (int)read_u16(mgr, 0x44);
     }
     context_json(ctx, sizeof(ctx));
+    ui_context_json(uictx, sizeof(uictx));
+    input_hit_json(hitctx, sizeof(hitctx), code);
     snprintf(detail, sizeof(detail),
              "%s,\"mgr\":\"0x%08lX\",\"code\":%d,\"code_hex\":\"0x%X\","
-             "\"kind\":\"%s\",\"x\":%d,\"y\":%d",
+             "\"kind\":\"%s\",\"x\":%d,\"y\":%d,%s%s",
              ctx, (unsigned long)(uintptr_t)mgr, code, code,
-             input_kind(code), x, y);
+             input_kind(code), x, y, uictx, hitctx);
     log_json_event("input_enqueue", detail);
 }
 
@@ -1404,6 +1615,106 @@ static void log_battle_state(void)
              battle_active_index(battle),
              (unsigned long)read_u32(battle, 0x3E));
     log_json_event("battle_state", detail);
+}
+
+static void *find_visible_ui_control(unsigned vtable_rva);
+static void *find_visible_in_manager(void *mgr, unsigned vtable_rva);
+
+static const char *ui_window_name(unsigned vtable)
+{
+    unsigned base = (unsigned)(uintptr_t)g_exe_base;
+
+    if (!vtable) return "none";
+    if (vtable == base + SH_TITLE_VTABLE_RVA) return "title_screen";
+    if (vtable == base + SH_SCENE_VTABLE_RVA) return "scene_view";
+    if (vtable == base + SH_BATTLE_VIEW_VTABLE_RVA) return "battle_view";
+    if (vtable == base + SH_STATUS_VTABLE_RVA) return "status_panel";
+    if (vtable == base + SH_CONDITION_VTABLE_RVA) return "condition_panel";
+    if (vtable == base + SH_NARRATION_VTABLE_RVA) return "narration_text";
+    if (vtable == base + SH_LEVEL_VTABLE_RVA) return "level";
+    if (vtable == base + SH_RING_VTABLE_RVA) return "ring";
+    if (vtable == base + SH_SHOP_VTABLE_RVA) return "shop_buy";
+    if (vtable == base + SH_ITEMS_VTABLE_RVA) return "items";
+    if (vtable == base + SH_SYSTEM_VTABLE_RVA) return "system_options";
+    if (vtable == base + SH_TEXT_VTABLE_RVA) return "text";
+    if (vtable == base + SH_DETAIL_VTABLE_RVA) return "goods_detail";
+    if (vtable == base + SH_FORGE_VTABLE_RVA) return "forge";
+    if (vtable == base + SH_PAWN_VTABLE_RVA) return "pawn_trade";
+    if (vtable == base + SH_SAVE_VTABLE_RVA) return "save_slots";
+    if (vtable == base + SH_LOAD_VTABLE_RVA) return "load_slots";
+    return "unknown";
+}
+
+static const char *shop_mode_name(unsigned submenu)
+{
+    switch (submenu) {
+    case 0xFFFFu: return "main";
+    case 0: return "hotel";
+    case 1: return "weapon";
+    case 2: return "blacksmith";
+    case 3: return "medicine";
+    case 4: return "pawn";
+    default: return "unknown";
+    }
+}
+
+static void log_menu_state(void)
+{
+    void *level = find_visible_ui_control(SH_LEVEL_VTABLE_RVA);
+    void *app = get_app();
+    void *over, *save_dialog, *load_dialog;
+    char detail[512];
+    unsigned map = app ? read_u16(app, 0) : 0xFFFFu;
+    unsigned submenu, over_vtable;
+
+    if (!level) {
+        snprintf(detail, sizeof(detail),
+                 "\"ok\":0,\"reason\":\"no level\",\"map\":%u", map);
+        log_json_event("menu_state", detail);
+        return;
+    }
+    submenu = read_u16(level, 0x4A);
+    over = (void *)(uintptr_t)read_u32(level, 0x2C);
+    over_vtable = (over && !IsBadReadPtr(over, 4)) ? read_u32(over, 0) : 0;
+    save_dialog = find_visible_ui_control(SH_SAVE_VTABLE_RVA);
+    load_dialog = find_visible_ui_control(SH_LOAD_VTABLE_RVA);
+    if (!save_dialog && over && !IsBadReadPtr(over, 0x30)) {
+        void *child_mgr = (void *)(uintptr_t)read_u32(over, 0x28);
+        save_dialog = find_visible_in_manager(child_mgr, SH_SAVE_VTABLE_RVA);
+    }
+    if (!load_dialog && over && !IsBadReadPtr(over, 0x30)) {
+        void *child_mgr = (void *)(uintptr_t)read_u32(over, 0x28);
+        load_dialog = find_visible_in_manager(child_mgr, SH_LOAD_VTABLE_RVA);
+    }
+    snprintf(detail, sizeof(detail),
+             "\"ok\":1,\"level\":\"0x%08lX\",\"map\":%u,\"mode\":\"%s\","
+             "\"shop_kind\":%u,\"over\":\"0x%08lX\",\"over_vtable\":\"0x%08lX\","
+             "\"over_name\":\"%s\",\"save_dialog\":\"0x%08lX\","
+             "\"load_dialog\":\"0x%08lX\"",
+             (unsigned long)(uintptr_t)level, map,
+             shop_mode_name(submenu),
+             submenu, (unsigned long)(uintptr_t)over,
+             (unsigned long)over_vtable, ui_window_name(over_vtable),
+             (unsigned long)(uintptr_t)save_dialog,
+             (unsigned long)(uintptr_t)load_dialog);
+    log_json_event("menu_state", detail);
+}
+
+static void log_config_state(void)
+{
+    char detail[256];
+
+    if (!g_exe_base) return;
+    snprintf(detail, sizeof(detail),
+             "\"scroll_speed\":%u,\"sound\":%u,\"voice\":%u,"
+             "\"midi\":%u,\"save\":%u,\"view_enemy\":%u",
+             read_u16((const void *)g_exe_base, SH_CFG_SCROLL_RVA),
+             read_u8((const void *)g_exe_base, SH_CFG_SOUND_RVA),
+             read_u8((const void *)g_exe_base, SH_CFG_VOICE_RVA),
+             read_u8((const void *)g_exe_base, SH_CFG_MIDI_RVA),
+             read_u32((const void *)g_exe_base, SH_CFG_SAVE_RVA),
+             read_u8((const void *)g_exe_base, SH_CFG_VIEWENEMY_RVA));
+    log_json_event("config_state", detail);
 }
 
 static void log_unit_state(void *battle, unsigned idx)
@@ -1503,6 +1814,145 @@ static void select_skill(void *unit, unsigned short skill_index)
     fn(unit, skill_index);
 }
 
+static void *get_skill_record(void *unit, unsigned skill_idx)
+{
+    PFN_GET_SKILL fn =
+        (PFN_GET_SKILL)((unsigned char *)g_exe_base + SH_GET_SKILL_RVA);
+    unsigned short old_idx;
+    void *skill;
+
+    if (!unit || !g_exe_base) return NULL;
+    old_idx = (unsigned short)read_u16(unit, 0x92);
+    write_u16(unit, 0x92, skill_idx);
+    skill = fn(unit);
+    write_u16(unit, 0x92, old_idx);
+    if (!skill || IsBadReadPtr(skill, 0x11)) return NULL;
+    return skill;
+}
+
+static int action_turn_ok(void *battle, unsigned ui, void *unit,
+                          char *detail, size_t cap)
+{
+    int active = battle_active_index(battle);
+    unsigned team = read_u8(unit, 0x3B);
+    unsigned camp = read_u8(battle, 0x18);
+
+    if (active != (int)ui) {
+        snprintf(detail, cap, "not active unit (active_index=%d requested=%u)",
+                 active, ui);
+        return 0;
+    }
+    if (team != camp) {
+        snprintf(detail, cap, "unit team %u != battle camp %u", team, camp);
+        return 0;
+    }
+    return 1;
+}
+
+static int unit_axis_distance(void *a, void *b, int *out)
+{
+    int ax = read_i16(a, 0x0A), ay = read_i16(a, 0x0C), az = read_i16(a, 0x0E);
+    int bx = read_i16(b, 0x0A), by = read_i16(b, 0x0C), bz = read_i16(b, 0x0E);
+    int dx = bx - ax, dy = by - ay, dz = bz - az;
+
+    if (dx != 0 && dy != 0) return 0;
+    *out = abs(dx) + abs(dy) + (abs(dz) >> 6);
+    return 1;
+}
+
+static int target_range_ok(void *unit, void *target, int min_r, int max_r,
+                           char *detail, size_t cap)
+{
+    int dist;
+
+    if (max_r < min_r) {
+        snprintf(detail, cap, "invalid range min=%d max=%d", min_r, max_r);
+        return 0;
+    }
+    if (!unit_axis_distance(unit, target, &dist)) {
+        snprintf(detail, cap, "target not on same row/column");
+        return 0;
+    }
+    if (dist < min_r) {
+        snprintf(detail, cap, "target too close: distance=%d min=%d", dist, min_r);
+        return 0;
+    }
+    if (dist > max_r) {
+        snprintf(detail, cap, "target out of range: distance=%d max=%d", dist, max_r);
+        return 0;
+    }
+    return 1;
+}
+
+static int check_skill_target_range(void *unit, void *target, unsigned skill_idx,
+                                    char *detail, size_t cap)
+{
+    void *skill = get_skill_record(unit, skill_idx);
+    int min_r, max_r;
+
+    if (!skill) {
+        snprintf(detail, cap, "skill %u record unavailable", skill_idx);
+        return 0;
+    }
+    min_r = (int)(signed char)read_u8(skill, 0x0C);
+    max_r = (int)(signed char)read_u8(skill, 0x0D) + read_i16(unit, 0x88);
+    return target_range_ok(unit, target, min_r, max_r, detail, cap);
+}
+
+static int check_move_target(void *unit, int x, int y, char *detail, size_t cap)
+{
+    int ux, uy, rem, max_move, allowance, dist;
+
+    if (x < 0 || x > 255 || y < 0 || y > 255) {
+        snprintf(detail, cap, "coordinates outside 0..255");
+        return 0;
+    }
+    ux = read_i16(unit, 0x0A);
+    uy = read_i16(unit, 0x0C);
+    rem = read_i16(unit, 0x8C);
+    max_move = read_i16(unit, 0x8A);
+    allowance = (rem != 0) ? rem : max_move;
+    if (allowance < 0) allowance = 0;
+    dist = abs(x - ux) + abs(y - uy);
+    if (dist > allowance) {
+        snprintf(detail, cap, "move out of range: distance=%d allowance=%d",
+                 dist, allowance);
+        return 0;
+    }
+    return 1;
+}
+
+static int ranged_action_precheck(unsigned ui, int target_idx, unsigned skill_idx,
+                                  char *detail, size_t cap)
+{
+    void *battle = get_battle();
+    void *unit, *target;
+    unsigned skill_count;
+
+    if (!battle) {
+        snprintf(detail, cap, "no battle");
+        return 0;
+    }
+    unit = battle_unit_at(battle, ui);
+    if (!object_is_unit(unit)) {
+        snprintf(detail, cap, "bad unit index %u", ui);
+        return 0;
+    }
+    if (!action_turn_ok(battle, ui, unit, detail, cap)) return 0;
+    skill_count = read_u16(unit, 0x8E);
+    if (skill_idx >= skill_count) {
+        snprintf(detail, cap, "skill index %u out of range (%u)",
+                 skill_idx, skill_count);
+        return 0;
+    }
+    target = (target_idx >= 0) ? battle_unit_at(battle, (unsigned)target_idx) : NULL;
+    if (!object_is_unit(target)) {
+        snprintf(detail, cap, "bad target index %d", target_idx);
+        return 0;
+    }
+    return check_skill_target_range(unit, target, skill_idx, detail, cap);
+}
+
 static int cmd_do_f11(char *detail, size_t cap)
 {
     void *script = get_script();
@@ -1562,6 +2012,10 @@ static int cmd_do_move(unsigned ui, int x, int y, char *detail, size_t cap)
     if (!object_is_unit(unit)) {
         snprintf(detail, cap, "bad unit index %u", ui);
         return 0;
+    }
+    if (g_action_checks) {
+        if (!action_turn_ok(battle, ui, unit, detail, cap)) return 0;
+        if (!check_move_target(unit, x, y, detail, cap)) return 0;
     }
     old_target = (uint32_t)read_u32(battle, 0x3E);
     old_cmd = (uint16_t)read_u16(unit, 0x123);
@@ -1643,6 +2097,24 @@ static int cmd_do_targeted(unsigned ui, int target_idx, const char *kind,
     return 1;
 }
 
+static int cmd_do_attack(unsigned ui, int target_idx, char *detail, size_t cap)
+{
+    if (g_action_checks) {
+        void *battle;
+        void *unit;
+
+        if (!ranged_action_precheck(ui, target_idx, 0, detail, cap)) return 0;
+        battle = get_battle();
+        unit = battle ? battle_unit_at(battle, ui) : NULL;
+        if (!object_is_unit(unit)) {
+            snprintf(detail, cap, "bad unit index %u", ui);
+            return 0;
+        }
+        select_skill(unit, 0);
+    }
+    return cmd_do_targeted(ui, target_idx, "attack", detail, cap);
+}
+
 static int cmd_do_skill(unsigned ui, int skill_idx, int target_idx,
                         char *detail, size_t cap)
 {
@@ -1663,6 +2135,10 @@ static int cmd_do_skill(unsigned ui, int skill_idx, int target_idx,
     if (skill_idx < 0 || (unsigned)skill_idx >= skill_count) {
         snprintf(detail, cap, "skill index %d out of range (%u)", skill_idx, skill_count);
         return 0;
+    }
+    if (g_action_checks) {
+        if (!ranged_action_precheck(ui, target_idx, (unsigned)skill_idx, detail, cap))
+            return 0;
     }
     select_skill(unit, (unsigned short)skill_idx);
     return cmd_do_targeted(ui, target_idx, "skill", detail, cap);
@@ -1691,6 +2167,10 @@ static int cmd_do_item(unsigned ui, int target_idx, int slot,
     if (!object_is_unit(target)) {
         snprintf(detail, cap, "bad target index %d", target_idx);
         return 0;
+    }
+    if (g_action_checks) {
+        if (!action_turn_ok(battle, ui, unit, detail, cap)) return 0;
+        if (!target_range_ok(unit, target, 0, 1, detail, cap)) return 0;
     }
     if (slot < 0 || slot >= 7) {
         snprintf(detail, cap, "slot %d out of range", slot);
@@ -1794,14 +2274,8 @@ static const SH_BUTTON_ALIAS g_button_aliases[] = {
     {"shop_pawn", 64, 240, 0},
     {"system_options", 64, 290, 0},
     {"level_leave", 64, 340, 0},
-    /* Shop submenus. Hotel has 4 entries; the other four shops have 3. */
-    {"hotel_talk", 64, 40, 0},
-    {"hotel_buy", 64, 90, 0},
-    {"hotel_items", 64, 140, 0},
-    {"hotel_leave", 64, 190, 0},
-    {"shop_buy", 64, 40, 0},
-    {"shop_items", 64, 90, 0},
-    {"shop_leave", 64, 140, 0},
+    /* Shop submenu aliases are dynamic (hotel/weapon/blacksmith/medicine/pawn
+     * have different item lists and y positions); see shop_menu_alias(). */
     /* System options window buttons (above coordinates at 2x scale). */
     {"system_save", 320, 126, 0},
     {"system_load", 320, 170, 0},
@@ -1842,28 +2316,229 @@ static void *get_ui_manager(void)
     return mgr;
 }
 
-static void *find_visible_ring(void)
+static void *find_visible_in_manager(void *mgr, unsigned vtable_rva)
 {
-    void *mgr = get_ui_manager();
-    void *ring = NULL;
+    void *found = NULL;
     void *array;
     unsigned count, i;
-    unsigned ring_vtable;
+    unsigned want_vtable;
 
-    if (!mgr) return NULL;
+    if (!mgr || IsBadReadPtr(mgr, 0x30)) return NULL;
     count = read_u16(mgr, 0x2B);
     array = (void *)(uintptr_t)read_u32(mgr, 0x27);
     if (!array || count == 0 || count > 512 || IsBadReadPtr(array, count * 4))
         return NULL;
-    ring_vtable = (unsigned)((uintptr_t)g_exe_base + SH_RING_VTABLE_RVA);
+    want_vtable = (unsigned)((uintptr_t)g_exe_base + vtable_rva);
     for (i = 0; i < count; ++i) {
         void *ctrl = (void *)(uintptr_t)read_u32(array, i * 4);
         if (!ctrl || IsBadReadPtr(ctrl, 0x38)) continue;
-        if (read_u32(ctrl, 0) != ring_vtable) continue;
+        if (read_u32(ctrl, 0) != want_vtable) continue;
         if (!read_u8(ctrl, 0x26)) continue;
-        ring = ctrl; /* topmost (latest registered) visible ring */
+        found = ctrl; /* topmost (latest registered) visible control */
     }
-    return ring;
+    return found;
+}
+
+static void *find_visible_ui_control(unsigned vtable_rva)
+{
+    return find_visible_in_manager(get_ui_manager(), vtable_rva);
+}
+
+static void *find_visible_ring(void)
+{
+    return find_visible_ui_control(SH_RING_VTABLE_RVA);
+}
+
+static void append_child_controls(char *detail, size_t cap, size_t *used,
+                                  unsigned *total, const char *group,
+                                  void *mgr, unsigned submenu, int main_menu)
+{
+    void *array = NULL;
+    unsigned count = 0, i;
+
+    if (!child_manager_children(mgr, &array, &count)) return;
+    for (i = 0; i < count && *total < 24; ++i) {
+        void *child = (void *)(uintptr_t)read_u32(array, i * 4);
+        void *base;
+        unsigned id;
+        int bx = 0, by = 0, x1, y1, x2, y2, w, h;
+        const char *name;
+
+        if (!child || IsBadReadPtr(child, 0x26)) continue;
+        if (!read_u8(child, 0x24)) continue;
+        id = read_u16(child, 0x21);
+        base = (void *)(uintptr_t)read_u32(child, 0);
+        if (base && !IsBadReadPtr(base, 8)) {
+            bx = read_i16(base, 4);
+            by = read_i16(base, 6);
+        }
+        x1 = (int)read_i16(child, 0x10) + bx;
+        y1 = (int)read_i16(child, 0x12) + by;
+        x2 = (int)read_i16(child, 0x14) + bx;
+        y2 = (int)read_i16(child, 0x16) + by;
+        w = x2 - x1 + 1;
+        h = y2 - y1 + 1;
+        if (main_menu)
+            name = level_button_name(0xFFFFu, (int)id);
+        else if (submenu != 0xFFFFu)
+            name = level_button_name(submenu, (int)id);
+        else
+            name = "over_button";
+        if (*used + 256 >= cap) break;
+        if (*total > 0) {
+            detail[*used] = ',';
+            detail[*used + 1] = '\0';
+            *used += 1;
+        }
+        *used += (size_t)snprintf(detail + *used, cap - *used,
+                                  "{\"group\":\"%s\",\"ptr\":\"0x%08lX\","
+                                  "\"id\":%u,\"x\":%d,\"y\":%d,\"w\":%d,"
+                                  "\"h\":%d,\"name\":\"%s\"}",
+                                  group, (unsigned long)(uintptr_t)child, id,
+                                  x1, y1, w, h, name);
+        ++*total;
+    }
+}
+
+/* Diagnostic view for menu automation: visible root controls plus the child
+ * buttons owned by the current level menu. */
+static void log_ui_state(void)
+{
+    char detail[4096];
+    size_t used = 0;
+    unsigned total = 0, i;
+    void *level = find_visible_ui_control(SH_LEVEL_VTABLE_RVA);
+    void *over = level ? (void *)(uintptr_t)read_u32(level, 0x2C) : NULL;
+    void *root = get_ui_manager();
+    void *array;
+    unsigned count;
+
+    used += (size_t)snprintf(detail + used, sizeof(detail) - used,
+                             "\"ok\":1,\"controls\":[");
+    if (root && !IsBadReadPtr(root, 0x30)) {
+        count = read_u16(root, 0x2B);
+        array = (void *)(uintptr_t)read_u32(root, 0x27);
+        if (array && count > 0 && count <= 512 &&
+            !IsBadReadPtr(array, count * 4)) {
+            for (i = 0; i < count && total < 24; ++i) {
+                void *ctrl = (void *)(uintptr_t)read_u32(array, i * 4);
+                unsigned vtable;
+
+                if (!ctrl || IsBadReadPtr(ctrl, 0x38)) continue;
+                if (!read_u8(ctrl, 0x26)) continue;
+                vtable = read_u32(ctrl, 0);
+                if (total > 0) {
+                    if (used + 2 >= sizeof(detail)) break;
+                    detail[used++] = ',';
+                    detail[used] = '\0';
+                }
+                used += (size_t)snprintf(detail + used, sizeof(detail) - used,
+                                         "{\"group\":\"root\",\"ptr\":\"0x%08lX\","
+                                         "\"vtable\":\"0x%08lX\",\"name\":\"%s\"}",
+                                         (unsigned long)(uintptr_t)ctrl,
+                                         (unsigned long)vtable,
+                                         ui_window_name(vtable));
+                ++total;
+                if (used + 128 >= sizeof(detail)) break;
+            }
+        }
+    }
+    if (level) {
+        unsigned submenu = read_u16(level, 0x4A);
+        if (submenu == 0xFFFFu)
+            append_child_controls(detail, sizeof(detail), &used, &total,
+                                  "level_main",
+                                  (void *)(uintptr_t)read_u32(level, 0x28),
+                                  0xFFFFu, 1);
+        else
+            append_child_controls(detail, sizeof(detail), &used, &total,
+                                  "level_sub",
+                                  (void *)(uintptr_t)read_u32(level, 0x4C),
+                                  submenu, 0);
+    }
+    if (over) {
+        append_child_controls(detail, sizeof(detail), &used, &total,
+                              "over_child",
+                              (void *)(uintptr_t)read_u32(over, 0x28),
+                              0xFFFFu, 0);
+    }
+    if (used + 16 < sizeof(detail)) {
+        used += (size_t)snprintf(detail + used, sizeof(detail) - used, "]");
+    }
+    log_json_event("ui_state", detail);
+}
+
+static int is_shop_menu_alias(const char *name)
+{
+    static const char *const names[] = {
+        "hotel_talk", "hotel_buy", "hotel_items", "hotel_leave",
+        "shop_buy", "shop_items", "shop_leave",
+        "blacksmith_forge", "pawn_trade"
+    };
+    unsigned i;
+
+    for (i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
+        if (!_stricmp(name, names[i])) return 1;
+    }
+    return 0;
+}
+
+static int shop_menu_alias(const char *name, char *detail, size_t cap)
+{
+    void *level = find_visible_ui_control(SH_LEVEL_VTABLE_RVA);
+    void *over;
+    unsigned submenu;
+    int gy = -1;
+    int need = -1;
+
+    if (!level) {
+        snprintf(detail, cap, "name=%s no level object", name);
+        return 0;
+    }
+    submenu = read_u16(level, 0x4A);
+    over = (void *)(uintptr_t)read_u32(level, 0x2C);
+    if (over) {
+        snprintf(detail, cap, "name=%s level window open", name);
+        return 0;
+    }
+    if (!_stricmp(name, "hotel_talk")) { need = 0; gy = 40; }
+    else if (!_stricmp(name, "hotel_buy")) { need = 0; gy = 90; }
+    else if (!_stricmp(name, "hotel_items")) { need = 0; gy = 140; }
+    else if (!_stricmp(name, "hotel_leave")) { need = 0; gy = 190; }
+    else if (!_stricmp(name, "blacksmith_forge")) { need = 2; gy = 40; }
+    else if (!_stricmp(name, "pawn_trade")) { need = 4; gy = 40; }
+    else if (!_stricmp(name, "shop_buy")) {
+        if (submenu == 0 || submenu == 4) gy = 90;
+        else if (submenu == 1 || submenu == 3) gy = 40;
+        else if (submenu == 2) {
+            snprintf(detail, cap, "name=%s blacksmith submenu has no buy", name);
+            return 0;
+        }
+    } else if (!_stricmp(name, "shop_items")) {
+        if (submenu == 0 || submenu == 4) gy = 140;
+        else if (submenu >= 1 && submenu <= 3) gy = 90;
+    } else if (!_stricmp(name, "shop_leave")) {
+        if (submenu == 0 || submenu == 4) gy = 190;
+        else if (submenu >= 1 && submenu <= 3) gy = 140;
+    }
+    if (need >= 0 && (int)submenu != need) {
+        snprintf(detail, cap, "name=%s needs mode=%s current=%s",
+                 name, shop_mode_name((unsigned)need), shop_mode_name(submenu));
+        return 0;
+    }
+    if (gy < 0) {
+        snprintf(detail, cap, "name=%s not in shop submenu (current=%s)",
+                 name, shop_mode_name(submenu));
+        return 0;
+    }
+    if (!g_shim_click) {
+        snprintf(detail, cap, "name=%s shim input bridge unavailable", name);
+        return 0;
+    }
+    g_shim_click(64, gy);
+    snprintf(detail, cap, "name=%s gx=64 gy=%d click=left mode=%s",
+             name, gy, shop_mode_name(submenu));
+    return 1;
 }
 
 static int command_ring_ready(void)
@@ -2081,6 +2756,11 @@ static void execute_command_line(char *line)
             log_command_result(cmd, 0, "usage: button <alias>");
             return;
         }
+        if (is_shop_menu_alias(name)) {
+            int ok = shop_menu_alias(name, detail, sizeof(detail));
+            log_command_result(cmd, ok, detail);
+            return;
+        }
         for (i = 0; i < sizeof(g_button_aliases) / sizeof(g_button_aliases[0]); ++i) {
             if (!_stricmp(name, g_button_aliases[i].name)) {
                 hit = &g_button_aliases[i];
@@ -2229,6 +2909,15 @@ static void execute_command_line(char *line)
     } else if (!_stricmp(cmd, "state")) {
         log_battle_state();
         log_command_result(cmd, 1, "logged battle_state");
+    } else if (!_stricmp(cmd, "menu")) {
+        log_menu_state();
+        log_command_result(cmd, 1, "logged menu_state");
+    } else if (!_stricmp(cmd, "config")) {
+        log_config_state();
+        log_command_result(cmd, 1, "logged config_state");
+    } else if (!_stricmp(cmd, "ui")) {
+        log_ui_state();
+        log_command_result(cmd, 1, "logged ui_state");
     } else if (!_stricmp(cmd, "unit")) {
         void *battle = get_battle();
         if (sscanf(line, "%*63s %d", &a) != 1) {
@@ -2276,7 +2965,7 @@ static void execute_command_line(char *line)
             log_command_result(cmd, 0, "usage: attack <unit> <target>");
             return;
         }
-        if (!cmd_do_targeted((unsigned)a, b, "attack", detail, sizeof(detail)))
+        if (!cmd_do_attack((unsigned)a, b, detail, sizeof(detail)))
             log_command_result(cmd, 0, detail);
         else
             log_command_result(cmd, 1, detail);
@@ -2521,10 +3210,11 @@ __declspec(dllexport) int __cdecl ShuiHuHook_Init(void)
         snprintf(installed, sizeof(installed),
                  "\"hook\":\"hp_apply\",\"site\":\"0x404C80\",\"resume\":\"0x404C86\","
                  "\"i01\":\"hp_apply+hp_heal+mp_heal+input_enqueue+unit_command+"
-                 "unit_move+unit_skill+unit_item+map_load+victory+defeat+turn+scene\","
-                 "\"events_mask\":%u,\"log_limit_kb\":%lu,"
-                 "\"i02\":\"line-commands+wait+select+button+ring+f11+useitem+teleport+shop-buttons\"",
-                 g_event_mask, (unsigned long)(g_log_limit / 1024u));
+                 "unit_move+unit_skill+unit_item+map_load+victory+defeat+turn+scene+frame_poll\","
+                 "\"events_mask\":%u,\"log_limit_kb\":%lu,\"action_checks\":%d,"
+                 "\"i02\":\"line-commands+wait+select+button+ring+f11+useitem+teleport+shop-buttons+menu+config+ui\"",
+                 g_event_mask, (unsigned long)(g_log_limit / 1024u),
+                 g_action_checks);
         log_json_event("hook_installed", installed);
     }
     return 0;

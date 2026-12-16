@@ -29,13 +29,28 @@ $sessionFile = Join-Path $bin 'session.json'
 
 function Get-LogicEvents {
     if (-not (Test-Path -LiteralPath $logFile)) { return @() }
-    $out = @()
-    foreach ($line in @(Get-Content -LiteralPath $logFile -Encoding UTF8 -ErrorAction SilentlyContinue)) {
-        if ($line -match '^\s*\{') {
-            try { $out += ($line | ConvertFrom-Json) } catch { }
+    for ($try = 0; $try -lt 20; $try++) {
+        $stream = $null
+        $reader = $null
+        try {
+            $stream = [IO.File]::Open($logFile, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+            $reader = New-Object System.IO.StreamReader -ArgumentList $stream
+            $text = $reader.ReadToEnd()
+            $out = @()
+            foreach ($line in ($text -split "`r?`n")) {
+                if ($line -match '^\s*\{') {
+                    try { $out += ($line | ConvertFrom-Json) } catch { }
+                }
+            }
+            return $out
+        } catch {
+            Start-Sleep -Milliseconds 100
+        } finally {
+            if ($reader) { try { $reader.Dispose() } catch { } }
+            if ($stream) { try { $stream.Dispose() } catch { } }
         }
     }
-    return $out
+    return @()
 }
 
 function Get-MaxSeq {
@@ -44,9 +59,26 @@ function Get-MaxSeq {
     return [int](($events | Measure-Object -Property seq -Maximum).Maximum)
 }
 
+function Write-LogicCommandLine([string]$Line) {
+    $bytes = [Text.Encoding]::ASCII.GetBytes($Line + "`r`n")
+    for ($try = 0; $try -lt 50; $try++) {
+        $stream = $null
+        try {
+            $stream = [IO.File]::Open($cmdFile, [IO.FileMode]::Append, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite)
+            $stream.Write($bytes, 0, $bytes.Length)
+            return
+        } catch {
+            Start-Sleep -Milliseconds 50
+        } finally {
+            if ($stream) { try { $stream.Dispose() } catch { } }
+        }
+    }
+    throw ('无法写入命令文件: ' + $Line)
+}
+
 function Send-LogicCommands([string[]]$Lines) {
     foreach ($line in $Lines) {
-        Add-Content -LiteralPath $cmdFile -Value $line -Encoding ASCII
+        Write-LogicCommandLine $line
     }
 }
 
@@ -194,7 +226,13 @@ try {
     # 关闭主指令环；直接动作命令：移动到 (6,9)，技能 1 打目标 4。
     $before = Get-MaxSeq
     $lines = @('button dialog_close', 'wait 700',
+               'select 0', 'wait 300',
+               'move 4 6 10', 'wait 200',
+               'attack 0 4', 'wait 200',
+               'move 0 6 49', 'wait 200',
                'move 0 6 9', 'waitidle 0 5000', 'unit 0',
+               'select 0', 'wait 200',
+               'item 0 1 0', 'wait 200',
                'skill 0 1 4', 'waitidle 0 5000', 'waitidle all 5000', 'unit 4',
                'useitem 0 0 180', 'wait 1200', 'unit 0', 'state')
     Send-LogicCommands $lines
@@ -203,6 +241,27 @@ try {
 
     if (-not ($new | Where-Object { $_.event -eq 'command_result' -and $_.cmd -eq 'move' -and [int]$_.ok -eq 1 })) {
         throw 'move 命令未成功'
+    }
+    $badMoves = @($new | Where-Object { $_.event -eq 'command_result' -and $_.cmd -eq 'move' -and [int]$_.ok -eq 0 })
+    if ($badMoves.Count -ne 2) {
+        throw ('预期 2 条 move 被拒，实际 ' + $badMoves.Count)
+    }
+    if (-not ($badMoves | Where-Object { $_.detail -match 'not active unit' })) {
+        throw '非行动单位的 move 未被拒绝'
+    }
+    if (-not ($badMoves | Where-Object { $_.detail -match 'move out of range' })) {
+        throw '超程 move 未被拒绝'
+    }
+    $badAttack = @($new | Where-Object { $_.event -eq 'command_result' -and $_.cmd -eq 'attack' -and [int]$_.ok -eq 0 })
+    if ($badAttack.Count -ne 1 -or $badAttack[0].detail -notmatch 'target out of range') {
+        throw ('预期 1 条超程 attack 被拒，实际: ' + ($badAttack | ForEach-Object { $_.detail }))
+    }
+    $badItem = @($new | Where-Object { $_.event -eq 'command_result' -and $_.cmd -eq 'item' -and [int]$_.ok -eq 0 })
+    if ($badItem.Count -ne 1 -or $badItem[0].detail -notmatch 'target out of range') {
+        throw ('预期 1 条超程 item 被拒，实际: ' + ($badItem | ForEach-Object { $_.detail }))
+    }
+    if (-not ($new | Where-Object { $_.event -eq 'command_result' -and $_.cmd -eq 'select' -and [int]$_.ok -eq 1 })) {
+        throw 'select 0 命令未成功'
     }
     if (-not ($new | Where-Object { $_.event -eq 'unit' -and [int]$_.idx -eq 0 -and [int]$_.x -eq 6 -and [int]$_.y -eq 9 })) {
         throw 'unit 0 未落在 (6,9)'
@@ -249,6 +308,7 @@ try {
 catch {
     $exitCode = 1
     Write-Host ('[FAIL] ' + $_.Exception.Message)
+    Write-Host ('[STACK] ' + $_.ScriptStackTrace)
     Write-Host ('[INFO] 详细日志: ' + $logFile)
 }
 finally {

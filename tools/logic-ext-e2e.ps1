@@ -35,13 +35,28 @@ $sessionFile = Join-Path $bin 'session.json'
 
 function Get-LogicEvents {
     if (-not (Test-Path -LiteralPath $logFile)) { return @() }
-    $out = @()
-    foreach ($line in @(Get-Content -LiteralPath $logFile -Encoding UTF8 -ErrorAction SilentlyContinue)) {
-        if ($line -match '^\s*\{') {
-            try { $out += ($line | ConvertFrom-Json) } catch { }
+    for ($try = 0; $try -lt 20; $try++) {
+        $stream = $null
+        $reader = $null
+        try {
+            $stream = [IO.File]::Open($logFile, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+            $reader = New-Object System.IO.StreamReader -ArgumentList $stream
+            $text = $reader.ReadToEnd()
+            $out = @()
+            foreach ($line in ($text -split "`r?`n")) {
+                if ($line -match '^\s*\{') {
+                    try { $out += ($line | ConvertFrom-Json) } catch { }
+                }
+            }
+            return $out
+        } catch {
+            Start-Sleep -Milliseconds 100
+        } finally {
+            if ($reader) { try { $reader.Dispose() } catch { } }
+            if ($stream) { try { $stream.Dispose() } catch { } }
         }
     }
-    return $out
+    return @()
 }
 
 function Get-MaxSeq {
@@ -50,9 +65,26 @@ function Get-MaxSeq {
     return [int](($events | Measure-Object -Property seq -Maximum).Maximum)
 }
 
+function Write-LogicCommandLine([string]$Line) {
+    $bytes = [Text.Encoding]::ASCII.GetBytes($Line + "`r`n")
+    for ($try = 0; $try -lt 50; $try++) {
+        $stream = $null
+        try {
+            $stream = [IO.File]::Open($cmdFile, [IO.FileMode]::Append, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite)
+            $stream.Write($bytes, 0, $bytes.Length)
+            return
+        } catch {
+            Start-Sleep -Milliseconds 50
+        } finally {
+            if ($stream) { try { $stream.Dispose() } catch { } }
+        }
+    }
+    throw ('无法写入命令文件: ' + $Line)
+}
+
 function Send-LogicCommands([string[]]$Lines) {
     foreach ($line in $Lines) {
-        Add-Content -LiteralPath $cmdFile -Value $line -Encoding ASCII
+        Write-LogicCommandLine $line
     }
 }
 
@@ -241,6 +273,7 @@ try {
 catch {
     $exitCode = 1
     Write-Host ('[FAIL] ' + $_.Exception.Message)
+    Write-Host ('[STACK] ' + $_.ScriptStackTrace)
     Write-Host ('[INFO] 详细日志: ' + $logFile)
 }
 finally {

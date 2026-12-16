@@ -204,3 +204,15 @@ _input_enqueue_stub:
     /* original: MOV AX, [ECX+0x38]; CMP AX, [ECX+0x3A] */
     .byte 0x66, 0x8B, 0x41, 0x38, 0x66, 0x3B, 0x41, 0x3A
     jmp *_g_input_resume
+
+/* FUN_004129e0(): frame update (input poll -> game tick -> UI redraw). */
+    .globl _frame_stub
+_frame_stub:
+    pushfl
+    pushal
+    call _frame_tick_log
+    popal
+    popfl
+    /* original: MOV ECX, 0x00448900 */
+    .byte 0xB9, 0x00, 0x89, 0x44, 0x00
+    jmp *_g_frame_resume

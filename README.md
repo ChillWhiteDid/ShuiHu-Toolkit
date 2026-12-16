@@ -214,12 +214,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\smoke-v1.ps1 -ExpectDu
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\smoke-v1.ps1 -FullIntro -ExpectDump # 自然片头，~172s，15/15（含 AVI 铺满）
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\logic-e2e.ps1                    # I-01/I-02：逻辑层事件/命令/指令环端到端（需已构建 hook，运行前关闭游戏）
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\logic-ext-e2e.ps1                # I-01/I-02：胜利→scene=4→F11→城镇菜单别名扩展端到端
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\logic-menu-e2e.ps1               # I-01/I-02：全店铺/系统菜单、存读档列表、menu/config/ui 与控件语义名断言
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\uninstall.ps1                        # 卸载（还原系统 ddraw）
 ```
 
 > 测试脚本默认用**真实右键跳过片头**（`tools\intro-skip.ps1`，~20s 到标题、输入正常）；加 `-FullIntro` 回到自然片头。
 > `tools\autoplay-test.ps1` **已知失效**（PostMessage 点击链路自 `mouse_inject=0` 起不生效，待重写）；第一关证据以 `out\shots\level1-loaded.png` 为准。
-> `tools\logic-e2e.ps1` 与 `tools\logic-ext-e2e.ps1` 走 I-02 逻辑层（`shim.ini logic=1`，临时改写并在结束时按原字节恢复），启动自己的游戏进程并在结束时关闭。
+> `tools\logic-e2e.ps1`、`tools\logic-ext-e2e.ps1` 与 `tools\logic-menu-e2e.ps1` 走 I-02 逻辑层（`shim.ini logic=1`，临时改写并在结束时按原字节恢复），启动自己的游戏进程并在结束时关闭。
 
 验收证据：`doc\shim\BGM与F11验收证据.md`（BGM / F11 的实测记录）与 `out\shots\`（15 张关键截图）。
 
@@ -290,6 +291,7 @@ ShuiHu-Toolkit\
 │  ├─ smoke-v1.ps1                 冒烟验收（默认跳片头；-FullIntro 测自然片头）
 │  ├─ logic-e2e.ps1                I-01/I-02 逻辑层事件 / 命令 / 指令环端到端测试
 │  ├─ logic-ext-e2e.ps1            I-01/I-02 扩展端到端：胜利 / scene=4 / F11 / 城镇菜单
+│  ├─ logic-menu-e2e.ps1            I-01/I-02 全店铺/系统菜单与存读档列表端到端测试
 │  ├─ autoplay-test.ps1            全自动流程验收（⚠ 点击链路失效，待重写）
 │  ├─ observe-copy.ps1             副本运行时间线 + 事件日志（默认跳片头）
 │  ├─ audio-peak.ps1               音频峰值采样（验证 BGM）
