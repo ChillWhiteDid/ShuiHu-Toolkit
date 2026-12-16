@@ -6,8 +6,8 @@
  * I-02: line-based test command file (bin\logic-commands.txt), executed on
  *       the game thread by a window timer. Covers UI clicks/chars (shim input
  *       bridge), logic actions through the player-command executor
- *       (FUN_00409690), current-unit selection, named flow buttons and
- *       condition/timeout waits.
+ *       (FUN_00409690), current-unit selection, named flow buttons, the
+ *       in-battle 7-button command ring and condition/timeout waits.
  *
  * Target: ShuiHu.exe (SHA-256 f892318b..., 311,296 bytes, ImageBase 0x400000)
  * Hook point: FUN_00404c80 (the unique HP deduction routine)
@@ -38,7 +38,11 @@
 #define SH_ITEM_RVA          0x00008DC0u  /* apply item effect */
 #define SH_MOVE_TO_RVA       0x00006070u  /* cast at a target cell */
 #define SH_SET_ACTIVE_RVA    0x00009E10u  /* set battle+0x4A current unit */
+#define SH_GET_FRAME_RVA     0x0001C0E0u  /* PANEL frame lookup (thiscall) */
 #define SH_BATTLE_GLOBAL_RVA 0x00047D90u  /* DAT_00447D90 = battle object */
+#define SH_UI_MGR_RVA        0x00048288u  /* DAT_00448288 = root UI manager */
+#define SH_PANEL_MGR_RVA     0x000482B0u  /* DAT_004482B0 = PANEL frame manager */
+#define SH_RING_VTABLE_RVA   0x0003B980u  /* command ring vtable */
 #define SH_CMD_TIMER_ID      0x5A18u
 #define SH_CMD_TIMER_MS      100u
 #define SH_CMD_FILE_NAME     L"logic-commands.txt"
@@ -99,10 +103,14 @@ static const unsigned char k_set_active_sig[] = {
     0x83, 0xEC, 0x08, 0x8D, 0x54, 0x24, 0x00, 0x56,
     0x8B, 0xF1, 0x8B, 0x4C, 0x24, 0x10, 0x52, 0x89
 };
+static const unsigned char k_get_frame_sig[] = {
+    0x0F, 0xBF, 0x44, 0x24, 0x04, 0x8B, 0x51, 0x06
+};
 
 typedef void (__attribute__((thiscall)) *PFN_SELECT_SKILL)(void *unit, unsigned short index);
 typedef int (__attribute__((fastcall)) *PFN_EXEC_CMD)(void *unit);
 typedef void (__attribute__((thiscall)) *PFN_SET_ACTIVE)(void *battle, void *unit);
+typedef void *( __attribute__((thiscall)) *PFN_GET_FRAME)(void *panel, int group, int frame);
 
 static unsigned long next_seq(void)
 {
@@ -430,6 +438,11 @@ static int validate_target(HMODULE exe, char *why, size_t whycap)
     if (memcmp((const unsigned char *)exe + SH_SET_ACTIVE_RVA, k_set_active_sig,
                sizeof(k_set_active_sig)) != 0) {
         snprintf(why, whycap, "FUN_00409e10 signature mismatch");
+        return 0;
+    }
+    if (memcmp((const unsigned char *)exe + SH_GET_FRAME_RVA, k_get_frame_sig,
+               sizeof(k_get_frame_sig)) != 0) {
+        snprintf(why, whycap, "FUN_0041c0e0 signature mismatch");
         return 0;
     }
     return 1;
@@ -888,6 +901,177 @@ static const SH_BUTTON_ALIAS g_button_aliases[] = {
     {"dialog_close", 320, 300, 1},
 };
 
+/* Command ring (vtable 0x43b980; setup FUN_00412fc0). Label table at
+ * 0x443900 maps id -> Big5 label; FUN_00409540 receives ids other than the
+ * two subwindow ids (4/5). Canonical names are ASCII; labels in docs:
+ *   0 move (移動), 1 attack (普通攻擊), 2 special (特殊攻擊),
+ *   3 defend (防御), 4 items (物品管理), 5 status (人物資料), 6 rest (休息). */
+typedef struct {
+    const char *name;
+    int id;
+} SH_RING_ALIAS;
+
+static const char *const g_ring_button_names[7] = {
+    "move", "attack", "special", "defend", "items", "status", "rest"
+};
+
+static const SH_RING_ALIAS g_ring_aliases[] = {
+    {"move", 0}, {"attack", 1}, {"normal", 1},
+    {"special", 2}, {"skill", 2}, {"defend", 3}, {"guard", 3},
+    {"items", 4}, {"item", 4}, {"status", 5}, {"info", 5},
+    {"rest", 6}, {"end", 6}
+};
+
+static void *get_ui_manager(void)
+{
+    void *mgr;
+
+    if (!g_exe_base) return NULL;
+    mgr = (void *)(uintptr_t)read_u32((const void *)g_exe_base, SH_UI_MGR_RVA);
+    if (!mgr || IsBadReadPtr(mgr, 0x30)) return NULL;
+    return mgr;
+}
+
+static void *find_visible_ring(void)
+{
+    void *mgr = get_ui_manager();
+    void *ring = NULL;
+    void *array;
+    unsigned count, i;
+    unsigned ring_vtable;
+
+    if (!mgr) return NULL;
+    count = read_u16(mgr, 0x2B);
+    array = (void *)(uintptr_t)read_u32(mgr, 0x27);
+    if (!array || count == 0 || count > 512 || IsBadReadPtr(array, count * 4))
+        return NULL;
+    ring_vtable = (unsigned)((uintptr_t)g_exe_base + SH_RING_VTABLE_RVA);
+    for (i = 0; i < count; ++i) {
+        void *ctrl = (void *)(uintptr_t)read_u32(array, i * 4);
+        if (!ctrl || IsBadReadPtr(ctrl, 0x38)) continue;
+        if (read_u32(ctrl, 0) != ring_vtable) continue;
+        if (!read_u8(ctrl, 0x26)) continue;
+        ring = ctrl; /* topmost (latest registered) visible ring */
+    }
+    return ring;
+}
+
+static int command_ring_ready(void)
+{
+    void *ring = find_visible_ring();
+    void *owner;
+
+    if (!ring) return 0;
+    if (read_u32(ring, 0x2C) != 0) return 0; /* subwindow consumes input */
+    owner = (void *)(uintptr_t)read_u32(ring, 0x34);
+    return object_is_unit(owner);
+}
+
+static int ring_button_id(const char *name)
+{
+    unsigned i;
+
+    if (!name || !name[0]) return -1;
+    if (name[0] >= '0' && name[0] <= '6' && name[1] == 0)
+        return name[0] - '0';
+    for (i = 0; i < sizeof(g_ring_aliases) / sizeof(g_ring_aliases[0]); ++i) {
+        if (!_stricmp(name, g_ring_aliases[i].name))
+            return g_ring_aliases[i].id;
+    }
+    return -1;
+}
+
+static int ring_button_center(void *ring, int id, int *gx, int *gy,
+                              int *fw_out, int *fh_out, char *why, size_t cap)
+{
+    PFN_GET_FRAME get_frame;
+    void *frame;
+    int rx, ry, rw, rh, s1, s2, fw, fh, bx, by, cx, cy;
+
+    if (!ring || id < 0 || id > 6) {
+        snprintf(why, cap, "bad ring button id %d", id);
+        return 0;
+    }
+    get_frame = (PFN_GET_FRAME)((unsigned char *)g_exe_base + SH_GET_FRAME_RVA);
+    frame = get_frame((void *)((unsigned char *)g_exe_base + SH_PANEL_MGR_RVA),
+                      id, 0);
+    if (!frame || IsBadReadPtr(frame, 0x0A)) {
+        snprintf(why, cap, "panel frame %d unavailable", id);
+        return 0;
+    }
+    fw = (int)read_u16(frame, 6);
+    fh = (int)read_u16(frame, 8);
+    if (fw <= 0 || fh <= 0 || fw > 256 || fh > 256) {
+        snprintf(why, cap, "bad panel frame size %dx%d", fw, fh);
+        return 0;
+    }
+    rx = read_i16(ring, 0x04);
+    ry = read_i16(ring, 0x06);
+    rw = read_i16(ring, 0x0C);
+    rh = read_i16(ring, 0x0E);
+    if (rw <= 0 || rh <= 0) {
+        snprintf(why, cap, "bad ring geometry %dx%d", rw, rh);
+        return 0;
+    }
+    s1 = rw / 2;
+    s2 = rh / 2;
+    switch (id) {
+    case 0: bx = s1 - fw / 2; by = s2 - fh / 2; break;
+    case 1: bx = s1 - 2 * fw; by = s2 - (3 * fh) / 2; break;
+    case 2: bx = s1 + fw; by = s2 - (3 * fh) / 2; break;
+    case 3: bx = s1 - fw / 2; by = s2 - 2 * fh; break;
+    case 4: bx = s1 - 2 * fw; by = s2 + fh / 2; break;
+    case 5: bx = s1 + fw; by = s2 + fh / 2; break;
+    default: bx = s1 - fw / 2; by = s2 + fh; break;
+    }
+    cx = rx + bx + fw / 2;
+    cy = ry + by + fh / 2;
+    if (cx < 0 || cx > 639 || cy < 0 || cy > 479) {
+        snprintf(why, cap, "ring center outside screen (%d,%d)", cx, cy);
+        return 0;
+    }
+    if (gx) *gx = cx;
+    if (gy) *gy = cy;
+    if (fw_out) *fw_out = fw;
+    if (fh_out) *fh_out = fh;
+    return 1;
+}
+
+static int cmd_do_ring(int id, char *detail, size_t cap)
+{
+    void *ring = find_visible_ring();
+    void *owner;
+    int gx, gy, fw, fh;
+    char why[128];
+
+    if (!ring) {
+        snprintf(detail, cap, "ring menu not open");
+        return 0;
+    }
+    if (read_u32(ring, 0x2C) != 0) {
+        snprintf(detail, cap, "ring subwindow open; close it first");
+        return 0;
+    }
+    owner = (void *)(uintptr_t)read_u32(ring, 0x34);
+    if (!object_is_unit(owner)) {
+        snprintf(detail, cap, "ring owner is not a unit");
+        return 0;
+    }
+    if (!g_shim_click) {
+        snprintf(detail, cap, "shim input bridge unavailable");
+        return 0;
+    }
+    if (!ring_button_center(ring, id, &gx, &gy, &fw, &fh, why, sizeof(why))) {
+        snprintf(detail, cap, "%s", why);
+        return 0;
+    }
+    g_shim_click(gx, gy);
+    snprintf(detail, cap, "name=%s id=%d gx=%d gy=%d ring=0x%08lX frame=%dx%d",
+             g_ring_button_names[id], id, gx, gy,
+             (unsigned long)(uintptr_t)ring, fw, fh);
+    return 1;
+}
+
 static void clear_command_wait(void)
 {
     g_cmd_waiting = 0;
@@ -927,6 +1111,9 @@ static int command_wait_met(void)
     if (g_cmd_wait_condition == 3) {
         battle = get_battle();
         return battle && battle_units_anim_idle(battle);
+    }
+    if (g_cmd_wait_condition == 4) {
+        return command_ring_ready();
     }
     return 0;
 }
@@ -1005,6 +1192,24 @@ static void execute_command_line(char *line)
         snprintf(detail, sizeof(detail), "name=%s gx=%d gy=%d click=%s",
                  hit->name, hit->gx, hit->gy, hit->right_click ? "right" : "left");
         log_command_result(cmd, 1, detail);
+    } else if (!_stricmp(cmd, "ring")) {
+        char name[64];
+        int id;
+
+        if (sscanf(line, "%*63s %63s", name) != 1) {
+            log_command_result(cmd, 0,
+                               "usage: ring <move|attack|special|defend|items|status|rest|0..6>");
+            return;
+        }
+        id = ring_button_id(name);
+        if (id < 0) {
+            log_command_result(cmd, 0, "unknown ring button");
+            return;
+        }
+        if (!cmd_do_ring(id, detail, sizeof(detail)))
+            log_command_result(cmd, 0, detail);
+        else
+            log_command_result(cmd, 1, detail);
     } else if (!_stricmp(cmd, "char")) {
         if (sscanf(line, "%*63s %d", &a) != 1 || a < 0 || a > 255) {
             log_command_result(cmd, 0, "usage: char <0..255>");
@@ -1092,6 +1297,20 @@ static void execute_command_line(char *line)
             }
         }
         start_condition_wait(cmd, all ? 3 : 2, (unsigned)a, timeout);
+    } else if (!_stricmp(cmd, "waitring")) {
+        int timeout = 10000;
+        int n;
+
+        b = 0;
+        n = sscanf(line, "%*63s %d", &b);
+        if (n >= 1) {
+            if (b < 0 || b > 600000) {
+                log_command_result(cmd, 0, "timeout must be 0..600000 ms");
+                return;
+            }
+            timeout = b;
+        }
+        start_condition_wait(cmd, 4, 0, timeout);
     } else if (!_stricmp(cmd, "state")) {
         log_battle_state();
         log_command_result(cmd, 1, "logged battle_state");
@@ -1248,8 +1467,11 @@ static VOID CALLBACK command_timer_proc(HWND hwnd, UINT msg, UINT_PTR id, DWORD 
                     snprintf(d, sizeof(d), "unit=%u idle elapsed_ms=%lu",
                              g_cmd_wait_arg,
                              (unsigned long)(now - g_cmd_wait_started));
-                else
+                else if (g_cmd_wait_condition == 3)
                     snprintf(d, sizeof(d), "all units idle elapsed_ms=%lu",
+                             (unsigned long)(now - g_cmd_wait_started));
+                else
+                    snprintf(d, sizeof(d), "ring ready elapsed_ms=%lu",
                              (unsigned long)(now - g_cmd_wait_started));
                 log_command_result(g_cmd_wait_cmd, 1, d);
                 clear_command_wait();
@@ -1275,7 +1497,7 @@ static VOID CALLBACK command_timer_proc(HWND hwnd, UINT msg, UINT_PTR id, DWORD 
                                  (unsigned long)read_u32(unit, 0x20),
                                  read_i16(unit, 0x3E));
                     }
-                } else {
+                } else if (g_cmd_wait_condition == 3) {
                     void *battle = get_battle();
                     unsigned n = battle ? battle_unit_count(battle) : 0;
                     unsigned i, busy = 0;
@@ -1286,6 +1508,20 @@ static VOID CALLBACK command_timer_proc(HWND hwnd, UINT msg, UINT_PTR id, DWORD 
                     snprintf(d, sizeof(d),
                              "timeout after %d ms (all idle, busy_units=%u/%u)",
                              g_cmd_wait_timeout, busy, n);
+                } else {
+                    void *ring = find_visible_ring();
+                    if (!ring)
+                        snprintf(d, sizeof(d),
+                                 "timeout after %d ms (no visible ring)",
+                                 g_cmd_wait_timeout);
+                    else if (read_u32(ring, 0x2C) != 0)
+                        snprintf(d, sizeof(d),
+                                 "timeout after %d ms (ring subwindow open)",
+                                 g_cmd_wait_timeout);
+                    else
+                        snprintf(d, sizeof(d),
+                                 "timeout after %d ms (ring owner is not a unit)",
+                                 g_cmd_wait_timeout);
                 }
                 log_command_result(g_cmd_wait_cmd, 0, d);
                 clear_command_wait();
@@ -1343,7 +1579,7 @@ __declspec(dllexport) int __cdecl ShuiHuHook_Init(void)
     resolve_shim_api();
     log_json_event("hook_installed",
                    "\"hook\":\"hp_apply\",\"site\":\"0x404C80\",\"resume\":\"0x404C86\","
-                   "\"i02\":\"line-commands+wait+select+button\"");
+                   "\"i02\":\"line-commands+wait+select+button+ring\"");
     return 0;
 }
 
