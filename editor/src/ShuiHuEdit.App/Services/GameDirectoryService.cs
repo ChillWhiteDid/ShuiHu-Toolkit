@@ -94,6 +94,56 @@ namespace ShuiHuEdit.App.Services
             get { return ResourcePath("HUMAN.HUM"); }
         }
 
+        /// <summary>
+        /// 逻辑层目录：从游戏目录开始向上查找包含 <c>shim.ini</c> 或
+        /// <c>shuihu-hook.dll</c> 的 <c>bin</c> 子目录；找不到返回 null。
+        ///
+        /// <para>开发仓库的布局是 <c>&lt;repo&gt;\out\game</c> + <c>&lt;repo&gt;\bin</c>，
+        /// 便携包通常是 <c>&lt;package&gt;\game</c> + <c>&lt;package&gt;\bin</c>；
+        /// 因此游戏目录本身不是逻辑层目录，不能只是简单拼接。</para>
+        /// </summary>
+        public string LogicDirectory
+        {
+            get
+            {
+                if (!IsValid || string.IsNullOrEmpty(Directory)) return null;
+                string dir = Directory;
+                for (int i = 0; i < 6 && !string.IsNullOrEmpty(dir); i++)
+                {
+                    string bin = Path.Combine(dir, "bin");
+                    if (System.IO.Directory.Exists(bin) &&
+                        (File.Exists(Path.Combine(bin, "shim.ini")) ||
+                         File.Exists(Path.Combine(bin, "shuihu-hook.dll"))))
+                        return bin;
+
+                    DirectoryInfo parent = System.IO.Directory.GetParent(dir);
+                    if (parent == null) break;
+                    dir = parent.FullName;
+                }
+                return null;
+            }
+        }
+
+        /// <summary><c>&lt;逻辑层目录&gt;\shim.ini</c>；未找到逻辑层目录时为 null（不要求文件存在）。</summary>
+        public string ShimIniPath
+        {
+            get
+            {
+                string logic = LogicDirectory;
+                return string.IsNullOrEmpty(logic) ? null : Path.Combine(logic, "shim.ini");
+            }
+        }
+
+        /// <summary><c>&lt;逻辑层目录&gt;\logic-skills.txt</c>；未找到逻辑层目录时为 null（不要求文件存在）。</summary>
+        public string LogicSkillsPath
+        {
+            get
+            {
+                string logic = LogicDirectory;
+                return string.IsNullOrEmpty(logic) ? null : Path.Combine(logic, "logic-skills.txt");
+            }
+        }
+
         /// <summary>Game.ini / music.ini 之类根目录文件。</summary>
         public string GameRootPath(string fileName)
         {

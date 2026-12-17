@@ -4,11 +4,14 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using ShuiHuEdit.App.ViewModels;
 using ShuiHuEdit.App.Views;
+using ShuiHuEdit.App.Views.Human;
 using ShuiHuEdit.Core;
 
 namespace ShuiHuEdit.App
@@ -349,6 +352,63 @@ namespace ShuiHuEdit.App
                                               " 范围 " + useReach + "(最小" + useMinReach + ") 环数 " + useAoe +
                                               " 类别 " + useCat + "→图案 " + pw.PatternKind +
                                               " 覆盖 " + pw.FootprintCount + " 格 → " + ppath);
+
+                                if (eff2 != null && useSe > 0)
+                                {
+                                    int[] segIds = { useSe, 0, useSe, useSe, useSe };
+                                    var shape = new List<SkillOverlayShapeCell>
+                                    {
+                                        new SkillOverlayShapeCell(0, 0)
+                                    };
+                                    var pwo = new Views.Dialogs.SkillPlayPreviewWindow(
+                                        pal2, man2, eff2, useCls, 0, useK,
+                                        useSe - 1, useReach, useMinReach, useAoe, useCat,
+                                        "smoke — 拓展有效值预览",
+                                        "smoke：逐段 fx + 自定义形状",
+                                        segIds, shape);
+                                    pwo.WindowStartupLocation = WindowStartupLocation.Manual;
+                                    pwo.Left = -20000;
+                                    pwo.Top = -20000;
+                                    pwo.ShowInTaskbar = false;
+                                    pwo.Show();
+                                    Pump();
+                                    pwo.UpdateLayout();
+
+                                    var oprb = new RenderTargetBitmap(
+                                        (int)Math.Round(pwo.ActualWidth), (int)Math.Round(pwo.ActualHeight),
+                                        96, 96, PixelFormats.Pbgra32);
+                                    oprb.Render(pwo);
+                                    var oenc = new PngBitmapEncoder();
+                                    oenc.Frames.Add(BitmapFrame.Create(oprb));
+                                    string opath = Path.Combine(
+                                        Path.GetDirectoryName(outPath) ?? ".", "smoke-extend-preview.png");
+                                    using (var ofs = new FileStream(opath, FileMode.Create, FileAccess.Write))
+                                    {
+                                        oenc.Save(ofs);
+                                    }
+
+                                    int segCount = pwo.SegmentCount;
+                                    int seg0Effect = pwo.CurrentEffectId;
+                                    bool customShape = pwo.HasCustomShape;
+                                    int customFootprint = pwo.FootprintCount;
+                                    pwo.SelectPreviewSegment(1);
+                                    Pump();
+                                    int seg1Effect = pwo.CurrentEffectId;
+                                    int seg1Frames = pwo.EffectFrameCount;
+                                    pwo.Close();
+                                    if (segCount != 5) throw new InvalidOperationException(
+                                        "逐段预览段数不是 5：" + segCount);
+                                    if (seg0Effect != useSe) throw new InvalidOperationException(
+                                        "逐段预览第 1 段特效号不符：" + seg0Effect + " vs " + useSe);
+                                    if (seg1Effect != 0 || seg1Frames != 0) throw new InvalidOperationException(
+                                        "逐段预览切到无特效段失败：fx " + seg1Effect + " 帧 " + seg1Frames);
+                                    if (!customShape || customFootprint != 1) throw new InvalidOperationException(
+                                        "自定义形状预览覆盖格数不符：" + customFootprint);
+                                    sb.AppendLine("extend preview OK : 段 " + segCount +
+                                                  " 第1段 fx " + seg0Effect + " 切段后 fx " + seg1Effect +
+                                                  " 帧 " + seg1Frames + " 形状覆盖 " + customFootprint +
+                                                  " 格 → " + opath);
+                                }
                             }
                             finally
                             {
@@ -361,6 +421,473 @@ namespace ShuiHuEdit.App
                 catch (Exception pex)
                 {
                     errors.Add("技能释放预览构造失败：" + pex);
+                }
+
+                // 「拓展修改」页签：在人物编辑页切到该页签并离屏渲染。
+                // 自检只读：不执行保存/资源追加；验证真实文档视图、形状网格与基础页资源选择器。
+                try
+                {
+                    NavItemViewModel humanNav = vm.NavItems.FirstOrDefault(n => n.Title == "人物编辑");
+                    if (humanNav == null)
+                    {
+                        errors.Add("拓展修改页签自检找不到「人物编辑」页面");
+                    }
+                    else
+                    {
+                        vm.NavigateTo(humanNav);
+                        Pump();
+                        window.UpdateLayout();
+
+                        Views.Human.SkillTreePanel skillPanel =
+                            FindVisualChild<Views.Human.SkillTreePanel>(window);
+                        if (skillPanel == null)
+                        {
+                            errors.Add("拓展修改页签自检找不到 SkillTreePanel");
+                        }
+                        else
+                        {
+                            if (skillPanel.BaseTabLabel != "基础修改" ||
+                                skillPanel.OverlayTabLabel != "拓展修改")
+                            {
+                                throw new InvalidOperationException("页签标签不符：" +
+                                    skillPanel.BaseTabLabel + " / " + skillPanel.OverlayTabLabel);
+                            }
+                            if (skillPanel.IsOverlayTabActive)
+                                throw new InvalidOperationException("初始页签不是基础修改");
+
+                            ViewModels.Human.SkillTreeViewModel baseVm =
+                                skillPanel.DataContext as ViewModels.Human.SkillTreeViewModel;
+                            if (baseVm == null || !baseVm.HasSelection)
+                            {
+                                sb.AppendLine("extend UI SKIP : 人物页没有可用的技能数据");
+                            }
+                            else
+                            {
+                                skillPanel.SelectOverlayTab();
+                                Pump();
+                                window.UpdateLayout();
+
+                                if (!skillPanel.IsOverlayTabActive)
+                                    throw new InvalidOperationException("切换到拓展修改页签后未显示拓展内容");
+
+                                var extendVm = skillPanel.OverlayVm;
+                                if (extendVm == null)
+                                    throw new InvalidOperationException("拓展修改页的 DataContext 类型不正确");
+                                if (extendVm.Segments.Count != 5)
+                                    throw new InvalidOperationException("拓展修改段数不是 5：" + extendVm.Segments.Count);
+                                if (skillPanel.OverlayControl.ShapeCellTotal != 225)
+                                    throw new InvalidOperationException("形状网格总格数不是 225：" +
+                                        skillPanel.OverlayControl.ShapeCellTotal);
+                                int selectedShape = skillPanel.OverlayControl.SelectedShapeCellCount;
+                                if (selectedShape != extendVm.ShapeCellCount - extendVm.OutsideGridShapeCellCount)
+                                    throw new InvalidOperationException("形状网格与模型不同步：网格选中 " + selectedShape +
+                                        " / 模型 " + extendVm.ShapeCellCount + " / 网格外 " + extendVm.OutsideGridShapeCellCount);
+                                if (baseVm.OverlayWorkspace != null && baseVm.OverlayWorkspace.Inventory != null)
+                                {
+                                    if (!baseVm.Fields[ViewModels.Human.SkillFields.ActionFieldIndex].HasChoices ||
+                                        !baseVm.Fields[ViewModels.Human.SkillFields.EffectFieldIndex].HasChoices)
+                                        throw new InvalidOperationException("基础页动作块/特效号没有切到原版资源选择器");
+                                }
+                                if (baseVm.OverlayWorkspace != null && baseVm.OverlayWorkspace.IsDirty)
+                                    throw new InvalidOperationException("仅打开拓展页就产生了未保存修改（绑定回写/模型自变更）");
+                                System.Windows.Controls.ComboBox cmbAction =
+                                    skillPanel.OverlayControl.FindName("CmbAction") as System.Windows.Controls.ComboBox;
+                                System.Windows.Controls.ComboBox cmbEffect =
+                                    skillPanel.OverlayControl.FindName("CmbEffect") as System.Windows.Controls.ComboBox;
+                                if (extendVm.CanEdit && cmbAction == null &&
+                                    extendVm.ActionChoices.Any(c => c.Value >= 0))
+                                    throw new InvalidOperationException("找不到拓展页新增动作组下拉框");
+                                if (extendVm.CanEdit && cmbEffect == null &&
+                                    extendVm.EffectChoices.Any(c => c.Value >= 0))
+                                    throw new InvalidOperationException("找不到拓展页新增特效下拉框");
+                                if (extendVm.CanEdit && cmbAction != null)
+                                {
+                                    var newAction = extendVm.ActionChoices.FirstOrDefault(c => c.Value >= 0);
+                                    int currentAction = extendVm.SelectedActionChoice == null
+                                        ? -1 : extendVm.SelectedActionChoice.Value;
+                                    if (newAction != null && (currentAction == -1 || currentAction == newAction.Value))
+                                    {
+                                        if (currentAction == -1)
+                                        {
+                                            cmbAction.SelectedItem = newAction;
+                                            Pump();
+                                            if (extendVm.SelectedActionChoice == null ||
+                                                extendVm.SelectedActionChoice.Value != newAction.Value)
+                                                throw new InvalidOperationException("新增动作组下拉选择没有提交到模型");
+                                        }
+                                        var inheritAction = extendVm.ActionChoices.FirstOrDefault(c => c.Value == -1);
+                                        cmbAction.SelectedItem = inheritAction;
+                                        Pump();
+                                        if (extendVm.SelectedActionChoice == null ||
+                                            extendVm.SelectedActionChoice.Value != -1)
+                                            throw new InvalidOperationException("切回继承动作组没有提交到模型");
+                                        SkillOverlayDefinition actionDef =
+                                            baseVm.OverlayWorkspace.Document.Find(baseVm.ClassIndex, baseVm.SelectedIndex);
+                                        if (actionDef != null && actionDef.Action.HasValue)
+                                            throw new InvalidOperationException("切回继承后文档仍保留 action 覆盖");
+                                        if (currentAction >= 0)
+                                        {
+                                            var backAction = extendVm.ActionChoices.FirstOrDefault(
+                                                c => c.Value == currentAction);
+                                            cmbAction.SelectedItem = backAction;
+                                            Pump();
+                                            if (extendVm.SelectedActionChoice == null ||
+                                                extendVm.SelectedActionChoice.Value != currentAction)
+                                                throw new InvalidOperationException("恢复原新增动作组选择失败");
+                                        }
+                                    }
+                                }
+                                if (extendVm.CanEdit && cmbEffect != null)
+                                {
+                                    var newEffect = extendVm.EffectChoices.FirstOrDefault(c => c.Value >= 0);
+                                    int currentEffect = extendVm.SelectedEffectChoice == null
+                                        ? -1 : extendVm.SelectedEffectChoice.Value;
+                                    if (newEffect != null && (currentEffect == -1 || currentEffect == newEffect.Value))
+                                    {
+                                        if (currentEffect == -1)
+                                        {
+                                            cmbEffect.SelectedItem = newEffect;
+                                            Pump();
+                                            if (extendVm.SelectedEffectChoice == null ||
+                                                extendVm.SelectedEffectChoice.Value != newEffect.Value)
+                                                throw new InvalidOperationException("新增特效下拉选择没有提交到模型");
+                                        }
+                                        var inheritEffect = extendVm.EffectChoices.FirstOrDefault(c => c.Value == -1);
+                                        cmbEffect.SelectedItem = inheritEffect;
+                                        Pump();
+                                        if (extendVm.SelectedEffectChoice == null ||
+                                            extendVm.SelectedEffectChoice.Value != -1)
+                                            throw new InvalidOperationException("切回继承特效没有提交到模型");
+                                        SkillOverlayDefinition effectDef =
+                                            baseVm.OverlayWorkspace.Document.Find(baseVm.ClassIndex, baseVm.SelectedIndex);
+                                        if (effectDef != null && effectDef.Effect.HasValue)
+                                            throw new InvalidOperationException("切回继承后文档仍保留 effect 覆盖");
+                                        if (currentEffect >= 0)
+                                        {
+                                            var backEffect = extendVm.EffectChoices.FirstOrDefault(
+                                                c => c.Value == currentEffect);
+                                            cmbEffect.SelectedItem = backEffect;
+                                            Pump();
+                                            if (extendVm.SelectedEffectChoice == null ||
+                                                extendVm.SelectedEffectChoice.Value != currentEffect)
+                                                throw new InvalidOperationException("恢复原新增特效选择失败");
+                                        }
+                                    }
+                                }
+                                if (extendVm.CanEdit && !extendVm.Segments[0].IsOverridden)
+                                {
+                                    extendVm.Segments[0].IsOverridden = true;
+                                    if (!baseVm.OverlayWorkspace.IsDirty)
+                                        throw new InvalidOperationException("勾选逐段 fx 后文档没有变脏");
+                                    extendVm.Segments[0].IsOverridden = false;
+                                    if (baseVm.OverlayWorkspace.IsDirty)
+                                        throw new InvalidOperationException("取消逐段 fx 勾选后文档仍为脏");
+                                }
+                                if (extendVm.CanEdit && !extendVm.IsShapeCellSelected(0, 0))
+                                {
+                                    if (!extendVm.TrySetShapeCell(0, 0, true) ||
+                                        extendVm.ShapeCellCount <= 0)
+                                        throw new InvalidOperationException("形状格编辑失败");
+                                    if (!baseVm.OverlayWorkspace.IsDirty)
+                                        throw new InvalidOperationException("添加形状格后文档没有变脏");
+                                    if (!extendVm.TrySetShapeCell(0, 0, false) ||
+                                        baseVm.OverlayWorkspace.IsDirty)
+                                        throw new InvalidOperationException("移除形状格后文档还原失败");
+                                }
+                                skillPanel.OverlayControl.UpdateLayout();
+                                Pump();
+                                if (baseVm.OverlayWorkspace != null && baseVm.OverlayWorkspace.IsDirty)
+                                    throw new InvalidOperationException("拓展页自检编辑后文档未还原为干净状态");
+
+                                int ew = (int)Math.Round(window.ActualWidth);
+                                int eh = (int)Math.Round(window.ActualHeight);
+                                if (ew <= 0 || eh <= 0)
+                                    throw new InvalidOperationException("拓展修改页窗口尺寸非法：" + ew + "x" + eh);
+
+                                var erb = new RenderTargetBitmap(ew, eh, 96, 96, PixelFormats.Pbgra32);
+                                erb.Render(window);
+                                var eenc = new PngBitmapEncoder();
+                                eenc.Frames.Add(BitmapFrame.Create(erb));
+                                string ePath = Path.Combine(
+                                    Path.GetDirectoryName(outPath) ?? ".", "smoke-extend-tab.png");
+                                using (var efs = new FileStream(ePath, FileMode.Create, FileAccess.Write))
+                                {
+                                    eenc.Save(efs);
+                                }
+                                if (baseVm.Skills.Count > 1)
+                                {
+                                    int originalIndex = baseVm.SelectedIndex;
+                                    baseVm.SelectedIndex = originalIndex == 0 ? 1 : 0;
+                                    Pump();
+                                    window.UpdateLayout();
+                                    if (baseVm.ChangedCount != 0)
+                                        throw new InvalidOperationException("切换技能后基础页控件产生了意外修改");
+                                    if (baseVm.OverlayWorkspace != null && baseVm.OverlayWorkspace.IsDirty)
+                                        throw new InvalidOperationException("切换技能后拓展文档产生了意外修改");
+                                    baseVm.SelectedIndex = originalIndex;
+                                    Pump();
+                                    window.UpdateLayout();
+                                    if (baseVm.ChangedCount != 0)
+                                        throw new InvalidOperationException("切回原技能后基础页控件产生了意外修改");
+                                    if (baseVm.OverlayWorkspace != null && baseVm.OverlayWorkspace.IsDirty)
+                                        throw new InvalidOperationException("切回原技能后拓展文档产生了意外修改");
+                                }
+                                extendVm = skillPanel.OverlayVm;
+                                if (extendVm == null)
+                                    throw new InvalidOperationException("切回原技能后拓展 ViewModel 为空");
+                                sb.AppendLine("extend UI OK : 职业 " + baseVm.ClassIndex +
+                                              " 技能 #" + baseVm.SelectedIndex +
+                                              " 标签 [" + skillPanel.BaseTabLabel + "] / [" + skillPanel.OverlayTabLabel + "]" +
+                                              " 逐段 fx " + extendVm.Segments.Count +
+                                              " 形状网格 " + skillPanel.OverlayControl.ShapeCellTotal +
+                                              " 格 / 模型 " + extendVm.ShapeCellCount +
+                                              " / 网格选中 " + selectedShape +
+                                              " → " + ePath);
+                                Button overlayPreviewButton =
+                                    skillPanel.FindName("BtnOverlayEffectPreview") as Button;
+                                if (overlayPreviewButton == null)
+                                    throw new InvalidOperationException("找不到拓展页效果预览按钮");
+                                if (overlayPreviewButton.IsEnabled &&
+                                    baseVm.OverlayWorkspace != null &&
+                                    baseVm.OverlayWorkspace.HasManLibrary &&
+                                    !string.IsNullOrEmpty(baseVm.OverlayWorkspace.DataDirectory) &&
+                                    File.Exists(Path.Combine(
+                                        baseVm.OverlayWorkspace.DataDirectory, "DEFAULT.PAL")))
+                                {
+                                    overlayPreviewButton.RaiseEvent(
+                                        new RoutedEventArgs(Button.ClickEvent));
+                                    Pump();
+                                    window.UpdateLayout();
+                                    if (!skillPanel.IsInlinePreviewOpen)
+                                        throw new InvalidOperationException("点击效果预览后页内预览没有打开");
+                                    if (skillPanel.IsSkillListCollapsedForPreview)
+                                        throw new InvalidOperationException("页内预览展开后不应自动收起左侧技能列表");
+                                    if (!string.Equals(overlayPreviewButton.Content as string, "收起预览",
+                                                       StringComparison.Ordinal))
+                                        throw new InvalidOperationException("页内预览按钮没有切换为收起预览");
+                                    Button overlayListButton =
+                                        skillPanel.FindName("OverlayPreviewListButton") as Button;
+                                    if (overlayListButton == null)
+                                        throw new InvalidOperationException("找不到拓展页预览的隐藏列表按钮");
+                                    if (!string.Equals(overlayListButton.Content as string, "隐藏列表",
+                                                       StringComparison.Ordinal))
+                                        throw new InvalidOperationException("左侧技能列表默认状态没有保留");
+                                    overlayListButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                                    Pump();
+                                    window.UpdateLayout();
+                                    if (!skillPanel.IsSkillListCollapsedForPreview)
+                                        throw new InvalidOperationException("点击隐藏列表后左侧技能列表没有收起");
+                                    if (!string.Equals(overlayListButton.Content as string, "显示列表",
+                                                       StringComparison.Ordinal))
+                                        throw new InvalidOperationException("隐藏列表按钮没有切换为显示列表");
+                                    overlayListButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                                    Pump();
+                                    window.UpdateLayout();
+                                    if (skillPanel.IsSkillListCollapsedForPreview)
+                                        throw new InvalidOperationException("点击显示列表后左侧技能列表没有恢复");
+                                    SkillPlayPreviewControl inline = skillPanel.InlinePreviewControl;
+                                    if (inline == null)
+                                        throw new InvalidOperationException("页内预览控件为空");
+                                    if (inline.CasterFrameCount <= 0)
+                                        throw new InvalidOperationException("页内预览没有解码到人物动作帧");
+
+                                    Thumb overlayPreviewSplitter =
+                                        skillPanel.FindName("OverlayPreviewSplitter") as Thumb;
+                                    RowDefinition overlayPreviewRow =
+                                        skillPanel.FindName("OverlayPreviewRow") as RowDefinition;
+                                    RowDefinition overlayFieldsRow =
+                                        skillPanel.FindName("OverlayFieldsRow") as RowDefinition;
+                                    Border overlayPreviewPanel =
+                                        skillPanel.FindName("OverlayPreviewPanel") as Border;
+                                    if (overlayPreviewSplitter == null ||
+                                        overlayPreviewRow == null || overlayFieldsRow == null ||
+                                        overlayPreviewPanel == null)
+                                        throw new InvalidOperationException("找不到拓展页预览分隔条或预览容器");
+                                    if (!overlayPreviewSplitter.IsVisible)
+                                        throw new InvalidOperationException("页内预览展开后没有显示高度调节条");
+                                    double defaultPreviewHeight = overlayPreviewRow.ActualHeight;
+                                    if (defaultPreviewHeight < 380)
+                                        throw new InvalidOperationException("页内预览默认高度小于设计值");
+                                    double adjustedPreviewHeight = Math.Max(220, defaultPreviewHeight - 60);
+                                    overlayPreviewRow.Height =
+                                        new GridLength(adjustedPreviewHeight, GridUnitType.Pixel);
+                                    Pump();
+                                    window.UpdateLayout();
+                                    if (Math.Abs(overlayPreviewRow.ActualHeight - adjustedPreviewHeight) > 1 ||
+                                        Math.Abs(overlayPreviewPanel.ActualHeight - adjustedPreviewHeight) > 1)
+                                        throw new InvalidOperationException("调整预览行高度没有生效");
+
+                                    // 走一次高度手柄的 DragDelta，确认上下拖动会改变预览高度且字段行保持为 *。
+                                    double beforeDrag = overlayPreviewRow.ActualHeight;
+                                    var dragDelta = new DragDeltaEventArgs(0, -30);
+                                    dragDelta.RoutedEvent = Thumb.DragDeltaEvent;
+                                    overlayPreviewSplitter.RaiseEvent(dragDelta);
+                                    Pump();
+                                    window.UpdateLayout();
+                                    double afterDrag = overlayPreviewRow.ActualHeight;
+                                    if (afterDrag <= beforeDrag + 1)
+                                        throw new InvalidOperationException("高度手柄上下拖动没有改变预览高度");
+                                    if (!overlayFieldsRow.Height.IsStar)
+                                        throw new InvalidOperationException("拖动高度后字段行没有保持为 *");
+                                    adjustedPreviewHeight = afterDrag;
+
+                                    var irb = new RenderTargetBitmap(
+                                        (int)Math.Round(window.ActualWidth), (int)Math.Round(window.ActualHeight),
+                                        96, 96, PixelFormats.Pbgra32);
+                                    irb.Render(window);
+                                    var ienc = new PngBitmapEncoder();
+                                    ienc.Frames.Add(BitmapFrame.Create(irb));
+                                    string iPath = Path.Combine(
+                                        Path.GetDirectoryName(outPath) ?? ".", "smoke-inline-preview.png");
+                                    using (var ifs = new FileStream(iPath, FileMode.Create, FileAccess.Write))
+                                    {
+                                        ienc.Save(ifs);
+                                    }
+
+                                    // 页内预览应随字段/覆盖变化自动重建（切段覆盖是其中一个触发点）。
+                                    if (extendVm.CanEdit)
+                                    {
+                                        int segmentToToggle = -1;
+                                        for (int i = 0; i < extendVm.Segments.Count; i++)
+                                        {
+                                            if (!extendVm.Segments[i].IsOverridden)
+                                            {
+                                                segmentToToggle = i;
+                                                break;
+                                            }
+                                        }
+                                        if (segmentToToggle >= 0)
+                                        {
+                                            SkillPlayPreviewControl beforeRefresh =
+                                                skillPanel.InlinePreviewControl;
+                                            extendVm.Segments[segmentToToggle].IsOverridden = true;
+                                            Pump();
+                                            SkillPlayPreviewControl afterRefresh =
+                                                skillPanel.InlinePreviewControl;
+                                            if (!skillPanel.IsInlinePreviewOpen || afterRefresh == null)
+                                                throw new InvalidOperationException("编辑逐段 fx 后页内预览被关闭");
+                                            if (ReferenceEquals(beforeRefresh, afterRefresh))
+                                                throw new InvalidOperationException("编辑逐段 fx 后页内预览没有重建");
+                                            if (afterRefresh.SegmentCount != 5)
+                                                throw new InvalidOperationException("页内预览自动刷新后没有读取逐段 fx");
+                                            extendVm.Segments[segmentToToggle].IsOverridden = false;
+                                            Pump();
+                                            if (baseVm.OverlayWorkspace != null &&
+                                                baseVm.OverlayWorkspace.IsDirty)
+                                                throw new InvalidOperationException("页内预览自动刷新自检后文档仍为脏");
+                                            inline = skillPanel.InlinePreviewControl;
+                                            if (inline == null || !skillPanel.IsInlinePreviewOpen)
+                                                throw new InvalidOperationException("页内预览自动刷新自检后预览为空");
+                                        }
+                                    }
+
+                                    skillPanel.SelectBaseTab();
+                                    Pump();
+                                    window.UpdateLayout();
+                                    if (!skillPanel.IsInlinePreviewOpen)
+                                        throw new InvalidOperationException("切到基础修改页后页内预览被意外关闭");
+                                    if (!ReferenceEquals(skillPanel.InlinePreviewControl, inline))
+                                        throw new InvalidOperationException("切换标签页时页内预览控件被重建");
+                                    ContentControl basePreviewHost =
+                                        skillPanel.FindName("BasePreviewHost") as ContentControl;
+                                    if (basePreviewHost == null ||
+                                        !ReferenceEquals(basePreviewHost.Content, inline))
+                                        throw new InvalidOperationException("切换标签页后预览控件没有移动到基础修改页");
+                                    if (skillPanel.IsSkillListCollapsedForPreview)
+                                        throw new InvalidOperationException("切换标签页后左侧技能列表意外收起");
+                                    RowDefinition basePreviewRow =
+                                        skillPanel.FindName("BasePreviewRow") as RowDefinition;
+                                    Border basePreviewPanel =
+                                        skillPanel.FindName("BasePreviewPanel") as Border;
+                                    Thumb basePreviewSplitter =
+                                        skillPanel.FindName("BasePreviewSplitter") as Thumb;
+                                    if (basePreviewRow == null || basePreviewPanel == null ||
+                                        basePreviewSplitter == null)
+                                        throw new InvalidOperationException("找不到基础页预览分隔条或预览容器");
+                                    if (basePreviewPanel.Visibility != Visibility.Visible ||
+                                        !basePreviewSplitter.IsVisible)
+                                        throw new InvalidOperationException("切到基础页后没有显示预览调节条");
+                                    if (Math.Abs(basePreviewRow.ActualHeight - adjustedPreviewHeight) > 1)
+                                        throw new InvalidOperationException("切换标签页后没有保留已经调整的预览高度");
+
+                                    var brb = new RenderTargetBitmap(
+                                        (int)Math.Round(window.ActualWidth), (int)Math.Round(window.ActualHeight),
+                                        96, 96, PixelFormats.Pbgra32);
+                                    brb.Render(window);
+                                    var benc = new PngBitmapEncoder();
+                                    benc.Frames.Add(BitmapFrame.Create(brb));
+                                    string bPath = Path.Combine(
+                                        Path.GetDirectoryName(outPath) ?? ".", "smoke-inline-preview-base.png");
+                                    using (var bfs = new FileStream(bPath, FileMode.Create, FileAccess.Write))
+                                    {
+                                        benc.Save(bfs);
+                                    }
+
+                                    Button basePreviewButton = skillPanel.FindName("BtnEffectPreview") as Button;
+                                    if (basePreviewButton == null)
+                                        throw new InvalidOperationException("找不到基础页效果预览按钮");
+                                    if (!string.Equals(basePreviewButton.Content as string, "收起预览",
+                                                       StringComparison.Ordinal))
+                                        throw new InvalidOperationException("基础页预览按钮没有同步为收起预览");
+                                    Button baseListButton =
+                                        skillPanel.FindName("BasePreviewListButton") as Button;
+                                    if (baseListButton == null)
+                                        throw new InvalidOperationException("找不到基础页预览的隐藏列表按钮");
+                                    if (!string.Equals(baseListButton.Content as string, "隐藏列表",
+                                                       StringComparison.Ordinal))
+                                        throw new InvalidOperationException("切换标签页后隐藏列表按钮状态不正确");
+                                    baseListButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                                    Pump();
+                                    window.UpdateLayout();
+                                    if (!skillPanel.IsSkillListCollapsedForPreview)
+                                        throw new InvalidOperationException("基础页无法隐藏左侧技能列表");
+                                    if (!string.Equals(baseListButton.Content as string, "显示列表",
+                                                       StringComparison.Ordinal))
+                                        throw new InvalidOperationException("基础页隐藏列表按钮没有切换为显示列表");
+                                    basePreviewButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                                    Pump();
+                                    window.UpdateLayout();
+                                    if (skillPanel.IsInlinePreviewOpen)
+                                        throw new InvalidOperationException("点击收起预览后页内预览没有关闭");
+                                    if (skillPanel.IsSkillListCollapsedForPreview)
+                                        throw new InvalidOperationException("收起页内预览后左侧技能列表没有恢复");
+                                    if (basePreviewSplitter.Visibility != Visibility.Collapsed)
+                                        throw new InvalidOperationException("收起预览后高度调节条没有隐藏");
+                                    window.UpdateLayout();
+                                    if (basePreviewRow.ActualHeight > 0.5)
+                                        throw new InvalidOperationException("收起预览后没有释放预览行高度");
+
+                                    basePreviewButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                                    Pump();
+                                    window.UpdateLayout();
+                                    if (!skillPanel.IsInlinePreviewOpen || skillPanel.InlinePreviewControl == null)
+                                        throw new InvalidOperationException("基础修改页无法单独打开页内预览");
+                                    if (skillPanel.IsSkillListCollapsedForPreview)
+                                        throw new InvalidOperationException("重新打开页内预览后左侧技能列表没有恢复");
+                                    if (Math.Abs(basePreviewRow.ActualHeight - adjustedPreviewHeight) > 1)
+                                        throw new InvalidOperationException("重新打开预览后没有记住上次调整的高度");
+                                    basePreviewButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                                    Pump();
+                                    window.UpdateLayout();
+                                    if (skillPanel.IsInlinePreviewOpen)
+                                        throw new InvalidOperationException("基础修改页无法单独关闭页内预览");
+                                    sb.AppendLine("inline preview OK : 基础/拓展页内展开、默认保留列表并可手动隐藏/显示、上下拖动调高、切标签移动、自动刷新、收起释放预览 → " +
+                                                  iPath + " / " + bPath);
+                                }
+                                else
+                                {
+                                    sb.AppendLine("inline preview SKIP : 预览按钮不可用或缺少资源/PAL");
+                                }
+                                skillPanel.SelectBaseTab();
+                                Pump();
+                                window.UpdateLayout();
+                            }
+                        }
+                    }
+                }
+                catch (Exception eex)
+                {
+                    errors.Add("拓展修改页签构造失败：" + eex);
                 }
             }
             catch (Exception ex)
@@ -398,6 +925,22 @@ namespace ShuiHuEdit.App
             Dispatcher.PushFrame(frame);
             // 再让一轮 Loaded/布局跑完
             Dispatcher.CurrentDispatcher.Invoke(DispatcherPriority.ApplicationIdle, new Action(() => { }));
+        }
+
+        /// <summary>沿可视树查找第一个指定类型的控件（smoke 用来拿到人物页里的技能面板）。</summary>
+        private static T FindVisualChild<T>(DependencyObject parent) where T : DependencyObject
+        {
+            if (parent == null) return null;
+            int n = VisualTreeHelper.GetChildrenCount(parent);
+            for (int i = 0; i < n; i++)
+            {
+                DependencyObject child = VisualTreeHelper.GetChild(parent, i);
+                T hit = child as T;
+                if (hit != null) return hit;
+                hit = FindVisualChild<T>(child);
+                if (hit != null) return hit;
+            }
+            return null;
         }
 
         private static string GetArg(string[] args, string name)

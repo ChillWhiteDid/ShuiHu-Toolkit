@@ -1,9 +1,23 @@
 using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Globalization;
 using ShuiHuEdit.App.Infrastructure;
 
 namespace ShuiHuEdit.App.ViewModels.Human
 {
+    /// <summary>一个下拉候选项（值为写回 Core 的整数，显示为本地化文本）。</summary>
+    public sealed class FieldChoice
+    {
+        public int Value { get; set; }
+        public string Display { get; set; }
+
+        public override string ToString()
+        {
+            return Display ?? Value.ToString(CultureInfo.InvariantCulture);
+        }
+    }
+
     /// <summary>
     /// 一个「标签 + 数值输入框 + 范围提示」编辑单元（人物编辑页与技能树子窗共用）。
     ///
@@ -13,11 +27,14 @@ namespace ShuiHuEdit.App.ViewModels.Human
     public sealed class FieldEditor : ObservableObject
     {
         private readonly Func<int, bool> _commit;
+        private readonly ObservableCollection<FieldChoice> _choices = new ObservableCollection<FieldChoice>();
         private string _text = "0";
         private string _rangeTextOverride;
         private bool _isError;
         private bool _isEnabled = true;
         private int _value;
+        private bool _hasChoices;
+        private FieldChoice _selectedChoice;
 
         /// <param name="label">字段中文标签（如「最大体力」）。</param>
         /// <param name="min">允许下限（含）。</param>
@@ -73,6 +90,57 @@ namespace ShuiHuEdit.App.ViewModels.Human
             set { SetField(ref _isEnabled, value); }
         }
 
+        /// <summary>是否改用下拉选择（本体仍读写同一个整数）。</summary>
+        public bool HasChoices
+        {
+            get { return _hasChoices; }
+            private set
+            {
+                if (!SetField(ref _hasChoices, value)) return;
+                RaisePropertyChanged("IsNumericInput");
+            }
+        }
+
+        /// <summary>下拉输入的反面：模板用它决定显示 TextBox 还是 ComboBox。</summary>
+        public bool IsNumericInput { get { return !_hasChoices; } }
+
+        /// <summary>下拉候选（仅 <see cref="HasChoices"/> 为 true 时使用）。</summary>
+        public ObservableCollection<FieldChoice> Choices { get { return _choices; } }
+
+        /// <summary>绑到 ComboBox.SelectedItem；为 null（候选列表刷新中）时不做数据写入。</summary>
+        public FieldChoice SelectedChoice
+        {
+            get { return _selectedChoice; }
+            set
+            {
+                if (ReferenceEquals(_selectedChoice, value)) return;
+                if (value == null)
+                {
+                    // ItemsSource 刷新时 WPF 会临时清空 SelectedItem；这不是用户编辑，不能借此改数据。
+                    // 保持源值不变；随后的 SetChoices/SetValue 会重新通知绑定的选中项。
+                    return;
+                }
+                if (value.Value == _value)
+                {
+                    _selectedChoice = value;
+                    RaisePropertyChanged("SelectedChoice");
+                    return;
+                }
+                bool accepted = _commit == null || _commit(value.Value);
+                if (!accepted)
+                {
+                    IsError = true;
+                    RaisePropertyChanged("SelectedChoice");
+                    return;
+                }
+                _value = value.Value;
+                SetTextSilently(value.Value.ToString(CultureInfo.InvariantCulture));
+                _selectedChoice = value;
+                IsError = false;
+                RaisePropertyChanged("SelectedChoice");
+            }
+        }
+
         /// <summary>绑定到 <c>TextBox.Text</c> 的显示文本；写入即尝试提交（LostFocus 触发）。</summary>
         public string Text
         {
@@ -89,11 +157,11 @@ namespace ShuiHuEdit.App.ViewModels.Human
         {
             _value = v;
             IsError = false;
-            string s = v.ToString(CultureInfo.InvariantCulture);
-            if (_text != s)
+            SetTextSilently(v.ToString(CultureInfo.InvariantCulture));
+            if (_hasChoices)
             {
-                _text = s;
-                RaisePropertyChanged("Text");
+                _selectedChoice = FindChoice(v);
+                RaisePropertyChanged("SelectedChoice");
             }
         }
 
@@ -105,6 +173,41 @@ namespace ShuiHuEdit.App.ViewModels.Human
             IsError = false;
             RaisePropertyChanged("Text");
             RaisePropertyChanged("RangeText");
+        }
+
+        /// <summary>替换下拉候选；调用方应保证当前值也在候选里（否则显示为空）。</summary>
+        public void SetChoices(IEnumerable<FieldChoice> choices)
+        {
+            _choices.Clear();
+            if (choices != null)
+            {
+                foreach (FieldChoice c in choices)
+                    if (c != null) _choices.Add(c);
+            }
+            HasChoices = _choices.Count > 0;
+            _selectedChoice = _hasChoices ? FindChoice(_value) : null;
+            RaisePropertyChanged("SelectedChoice");
+        }
+
+        /// <summary>覆盖右侧范围提示（如资源下拉里显示「原版」）；传 null 恢复 Min..Max。</summary>
+        public void SetRangeText(string text)
+        {
+            _rangeTextOverride = text;
+            RaisePropertyChanged("RangeText");
+        }
+
+        private FieldChoice FindChoice(int value)
+        {
+            for (int i = 0; i < _choices.Count; i++)
+                if (_choices[i].Value == value) return _choices[i];
+            return null;
+        }
+
+        private void SetTextSilently(string s)
+        {
+            if (_text == s) return;
+            _text = s;
+            RaisePropertyChanged("Text");
         }
 
         private void Commit()
@@ -130,6 +233,7 @@ namespace ShuiHuEdit.App.ViewModels.Human
             }
             _value = v;
             IsError = false;
+            if (_hasChoices) RaisePropertyChanged("SelectedChoice");
         }
 
         private void Revert()

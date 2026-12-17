@@ -1,0 +1,245 @@
+<UserControl x:Class="ShuiHuEdit.App.Views.Human.SkillOverlayPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!--
+        「拓展修改」页签内容（真实数据）：logic-skills.txt 的 skill effect/action、
+        逐段 fx、自定义形状；新动作/新特效资源由 MAN.LIB / EFFECT.LIB 追加。
+        只使用主题资源键（Card / Text.* / Brush.*）。
+    -->
+    <UserControl.Resources>
+        <Style x:Key="ShapeCell" TargetType="{x:Type ToggleButton}">
+            <Setter Property="Margin" Value="1" />
+            <Setter Property="Background" Value="{StaticResource Brush.PanelAlt}" />
+            <Setter Property="BorderBrush" Value="{StaticResource Brush.Border}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type ToggleButton}">
+                        <Border x:Name="CellBorder"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="2">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="CellBorder" Property="BorderBrush"
+                                        Value="{StaticResource Brush.BorderStrong}" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="CellBorder" Property="Background"
+                                        Value="{StaticResource Brush.Accent}" />
+                                <Setter TargetName="CellBorder" Property="BorderBrush"
+                                        Value="{StaticResource Brush.Accent}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.45" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="FxBox" TargetType="{x:Type TextBox}" BasedOn="{StaticResource {x:Type TextBox}}">
+            <Setter Property="Width" Value="84" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Fx.IsError}" Value="True">
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.Danger}" />
+                    <Setter Property="BorderThickness" Value="2" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </UserControl.Resources>
+
+    <StackPanel>
+        <!-- ==================== 文件 / 启用状态 ==================== -->
+        <Border Style="{StaticResource Card}" Padding="10">
+            <StackPanel>
+                <Grid Margin="0,0,0,4">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="拓展修改 · logic-skills.txt"
+                               Style="{StaticResource Text.CardTitle}" Margin="0" VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" />
+                    <Border Grid.Column="1" Background="{StaticResource Brush.PanelAlt}"
+                            BorderBrush="{StaticResource Brush.Border}" BorderThickness="1"
+                            CornerRadius="10" Padding="8,3">
+                        <TextBlock Text="保存前先备份" Foreground="{StaticResource Brush.TextFaint}"
+                                   FontSize="{StaticResource Font.SizeSmall}" />
+                    </Border>
+                </Grid>
+                <TextBlock Style="{StaticResource Text.Faint}" TextWrapping="Wrap"
+                           Text="本页只放原版数据无法表达的内容：新动作组、整招新特效、逐段专用 fx、自定义命中形状。范围半径、威力、触发帧/倍率/方向等仍在「基础修改」页修改。" />
+                <TextBlock Text="{Binding DefinitionCountText}" Style="{StaticResource Text.Dim}"
+                           Margin="0,5,0,0" />
+                <TextBlock Text="{Binding LogicStatusText}" Style="{StaticResource Text.Faint}"
+                           TextWrapping="Wrap" Margin="0,4,0,0" />
+                <TextBlock Text="{Binding ResourceStatusText}" Style="{StaticResource Text.Faint}"
+                           TextWrapping="Wrap" Margin="0,3,0,0" />
+                <TextBlock Text="{Binding LoadWarningsText}" Foreground="{StaticResource Brush.Warn}"
+                           TextWrapping="Wrap" LineHeight="18" Margin="0,4,0,0" />
+                <TextBlock Text="{Binding LegacyWarningText}" Foreground="{StaticResource Brush.Warn}"
+                           TextWrapping="Wrap" LineHeight="18" Margin="0,3,0,0" />
+            </StackPanel>
+        </Border>
+
+        <!-- ==================== 新动作 / 新特效 ==================== -->
+        <Border Style="{StaticResource Card}" Padding="10" Margin="0,6,0,0">
+            <StackPanel>
+                <TextBlock Text="新特效 / 新动作" Style="{StaticResource Text.CardTitle}"
+                           Margin="0,0,0,3" />
+                <TextBlock Style="{StaticResource Text.Faint}" TextWrapping="Wrap"
+                           Text="原版动作块与特效号只在「基础修改」页选择原版资源。这里把新增 MAN 动作组 / EFFECT 特效引用到当前技能：新动作会覆盖整招的动作组，整招新特效会覆盖基础特效号；逐段 fx 仍可在下方继续覆盖。" />
+                <Grid Margin="0,7,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="90" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <TextBlock Grid.Row="0" Grid.Column="0" Text="新动作组"
+                               Style="{StaticResource Text.FieldLabel}" Margin="0,4,0,4" />
+                    <ComboBox x:Name="CmbAction" Grid.Row="0" Grid.Column="1" Margin="0,2,0,4"
+                              IsEnabled="{Binding CanEdit}"
+                              IsSynchronizedWithCurrentItem="False"
+                              ItemsSource="{Binding ActionChoices}"
+                              SelectedItem="{Binding SelectedActionChoice, Mode=TwoWay}"
+                              DisplayMemberPath="Display" />
+                    <TextBlock Grid.Row="1" Grid.Column="0" Text="整招新特效"
+                               Style="{StaticResource Text.FieldLabel}" Margin="0,4,0,4" />
+                    <ComboBox x:Name="CmbEffect" Grid.Row="1" Grid.Column="1" Margin="0,2,0,4"
+                              IsEnabled="{Binding CanEdit}"
+                              IsSynchronizedWithCurrentItem="False"
+                              ItemsSource="{Binding EffectChoices}"
+                              SelectedItem="{Binding SelectedEffectChoice, Mode=TwoWay}"
+                              DisplayMemberPath="Display" />
+                </Grid>
+
+                <Border Height="1" Background="{StaticResource Brush.Border}" Margin="0,4,0,6" />
+                <TextBlock Style="{StaticResource Text.Faint}" TextWrapping="Wrap"
+                           Text="追加资源（写 Data\MAN.LIB / EFFECT.LIB，自动备份并重读校验；游戏需重启才加载新资源）：" />
+                <WrapPanel Orientation="Horizontal" Margin="0,6,0,0">
+                    <StackPanel Orientation="Horizontal" Margin="0,2,14,2"
+                                IsEnabled="{Binding CanCreateActionGroup}">
+                        <TextBlock Text="复制源" Style="{StaticResource Text.FieldLabel}" VerticalAlignment="Center" />
+                        <ComboBox Width="132" Height="26"
+                                  IsSynchronizedWithCurrentItem="False"
+                                  ItemsSource="{Binding SourceActionChoices}"
+                                  SelectedItem="{Binding SelectedSourceAction, Mode=TwoWay}"
+                                  DisplayMemberPath="Display" />
+                        <Button Content="追加动作组…" Width="108" Margin="6,0,0,0"
+                                Click="OnCreateActionClick"
+                                ToolTip="向 MAN.LIB 追加一个动作组（复制源动作组的四个朝向帧）" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,2,0,2"
+                                IsEnabled="{Binding CanCreateEffect}">
+                        <TextBlock Text="特效帧数" Style="{StaticResource Text.FieldLabel}" VerticalAlignment="Center" />
+                        <TextBox Width="46" Height="26"
+                                 Text="{Binding NewEffectFramesText, UpdateSourceTrigger=PropertyChanged}"
+                                 ToolTip="测试图形特效的帧数（1..255）" />
+                        <Button Content="追加特效…" Width="96" Margin="6,0,0,0"
+                                Click="OnCreateEffectClick"
+                                ToolTip="向 EFFECT.LIB 追加一个测试图形特效" />
+                    </StackPanel>
+                </WrapPanel>
+            </StackPanel>
+        </Border>
+
+        <!-- ==================== 逐段特效 fx ==================== -->
+        <Border Style="{StaticResource Card}" Padding="10" Margin="0,6,0,0">
+            <StackPanel>
+                <TextBlock Text="逐段特效（拓展）" Style="{StaticResource Text.CardTitle}"
+                           Margin="0,0,0,3" />
+                <TextBlock Style="{StaticResource Text.Faint}" TextWrapping="Wrap"
+                           Text="原版一个技能只有一个特效号；这里为各段单独指定 fx。未勾选继承当前有效特效，勾选后本段使用专用 fx（0 = 无特效，可引用原版或新增特效编号）。基础触发帧/倍率/方向仍在「基础修改」页。" />
+                <Grid Margin="0,7,0,3">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="44" />
+                        <ColumnDefinition Width="44" />
+                        <ColumnDefinition Width="100" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="段" Style="{StaticResource Text.Faint}" />
+                    <TextBlock Grid.Column="1" Text="启用" Style="{StaticResource Text.Faint}" />
+                    <TextBlock Grid.Column="2" Text="本段特效 fx" Style="{StaticResource Text.Faint}" />
+                    <TextBlock Grid.Column="3" Text="继承当前有效特效" Style="{StaticResource Text.Faint}" />
+                </Grid>
+                <Border Height="1" Background="{StaticResource Brush.Border}" Margin="0,1,0,3" />
+                <ItemsControl ItemsSource="{Binding Segments}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Grid Margin="0,3">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="44" />
+                                    <ColumnDefinition Width="44" />
+                                    <ColumnDefinition Width="100" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="{Binding Title}"
+                                           Style="{StaticResource Text.FieldLabel}" />
+                                <CheckBox Grid.Column="1" IsChecked="{Binding IsOverridden, Mode=TwoWay}"
+                                          IsEnabled="{Binding IsEditable}"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                <TextBox Grid.Column="2" Style="{StaticResource FxBox}"
+                                         Text="{Binding Fx.Text, UpdateSourceTrigger=LostFocus}"
+                                         IsEnabled="{Binding Fx.IsEnabled}"
+                                         ToolTip="{Binding Fx.Hint}"
+                                         KeyDown="OnFxKeyDown" />
+                                <TextBlock Grid.Column="3" Text="{Binding InheritText}"
+                                           Style="{StaticResource Text.Faint}" VerticalAlignment="Center"
+                                           ToolTip="{Binding ToolTip}" />
+                            </Grid>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+        </Border>
+
+        <!-- ==================== 命中形状 ==================== -->
+        <Border Style="{StaticResource Card}" Padding="10" Margin="0,6,0,0">
+            <StackPanel>
+                <Grid Margin="0,0,0,3">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="命中形状" Style="{StaticResource Text.CardTitle}"
+                               Margin="0" VerticalAlignment="Center" />
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="形状格数 " Style="{StaticResource Text.Faint}" />
+                        <TextBlock Text="{Binding ShapeCountText}" Foreground="{StaticResource Brush.Accent}"
+                                   FontWeight="SemiBold" />
+                    </StackPanel>
+                </Grid>
+                <TextBlock Style="{StaticResource Text.Faint}" TextWrapping="Wrap"
+                           Text="相对目标格的平面偏移；中心 ◎ 是目标格，只有目标格本身也被选中时它才在形状内。形状不随施法朝向旋转，也仍不改变目标选择、射程和高亮。" />
+                <TextBlock Text="{Binding ShapeOutsideText}" Foreground="{StaticResource Brush.Warn}"
+                           TextWrapping="Wrap" Margin="0,3,0,0" />
+                <Border Background="{StaticResource Brush.PanelAlt}" CornerRadius="4"
+                        Padding="8" Margin="0,8,0,0">
+                    <UniformGrid x:Name="ShapeGrid" Rows="15" Columns="15"
+                                 Width="315" Height="315" HorizontalAlignment="Center"
+                                 IsEnabled="{Binding CanEdit}" />
+                </Border>
+                <WrapPanel Orientation="Horizontal" IsEnabled="{Binding CanEdit}"
+                           Margin="0,8,0,0">
+                    <Button Content="十字" Width="62" Click="OnShapeCrossClick" />
+                    <Button Content="横向直线" Width="82" Margin="6,0,0,0" Click="OnShapeLineClick" />
+                    <Button Content="九宫格" Width="70" Margin="6,0,0,0" Click="OnShapeSquareClick" />
+                    <Button Content="清空" Width="62" Margin="6,0,0,0" Click="OnShapeClearClick" />
+                </WrapPanel>
+                <TextBlock Style="{StaticResource Text.Faint}" TextWrapping="Wrap" Margin="0,8,0,0"
+                           Text="网格显示 -7..7；最多 64 格。网格外已有的形状格会保留并在使用预设/清空前给出提示。" />
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</UserControl>

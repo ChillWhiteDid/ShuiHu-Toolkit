@@ -1,4 +1,4 @@
-﻿# shim\ —— 中间层（DirectDraw 替身）
+# shim\ —— 中间层（DirectDraw 替身）
 
 本目录 = **中间层**（C 源码，原 `src\`）。
 
@@ -18,4 +18,4 @@ build\build-probe.bat     :: -> shim\probe\probe.exe
 
 文档见 `doc\shim\中间层说明.md`（实现原理 / 输入链路 / BGM / 排障）、`doc\shim\BGM与F11验收证据.md`；逻辑层见 `doc\shim\逻辑层调试接口.md`。
 
-> **本目录不在编辑器任务范围内**：编辑器（`editor\`）与中间层（`shim\`）两条线互不依赖。逻辑层（`shim\hook\`）是中间层的可选组件，由 `shim.c` 的 `[shim] logic` 开关按需加载；除这个加载入口外，不改变中间层的呈现/输入逻辑。逻辑日志写入 `bin\logic.jsonl`（运行产物，不入库）。
+> **中间层实现不依赖编辑器**：编辑器（`editor\`）与中间层（`shim\`）仍是两条独立的代码线。逻辑层（`shim\hook\`）是中间层的可选组件，由 `shim.c` 的 `[shim] logic` 开关按需加载；除这个加载入口外，不改变中间层的呈现/输入逻辑。编辑器的拓展修改页可以读写逻辑层使用的 `bin\logic-skills.txt`、MAN/EFFECT 文件并检测 `shim.ini` / hook DLL 状态，但中间层构建不依赖编辑器。逻辑日志写入 `bin\logic.jsonl`（运行产物，不入库）。

@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Windows.Data;
 using System.Globalization;
+using ShuiHuEdit.App.Services;
 using ShuiHuEdit.App.Infrastructure;
 using ShuiHuEdit.Core;
 
@@ -154,20 +156,26 @@ namespace ShuiHuEdit.App.ViewModels.Human
         private readonly ShHuman _human;
         private readonly int _cls;
         private readonly Action _onChanged;
+        private readonly SkillOverlayWorkspace _workspace;
 
         private readonly FieldEditor[] _allEditors;    // 26 项，下标与 SkillFields.All 对齐
         private int[] _origSkill;                      // n × 26
         private int _selectedIndex = -1;
+        private string _overlayBaseWarningText = string.Empty;
+        private string _resourceSelectionHint = string.Empty;
 
         /// <param name="human">已载入的职业表（子窗直接改它的内存）。</param>
         /// <param name="cls">职业 id（0..71）。</param>
         /// <param name="onChanged">任一字段改动后的回调（人物页用来刷新摘要与脏标记）。</param>
-        public SkillTreeViewModel(ShHuman human, int cls, Action onChanged)
+        /// <param name="workspace">拓展修改/资源清单的工作区（可空；空时动作块/特效号退回数值输入）。</param>
+        public SkillTreeViewModel(ShHuman human, int cls, Action onChanged,
+                                  SkillOverlayWorkspace workspace = null)
         {
             if (human == null) throw new ArgumentNullException("human");
             _human = human;
             _cls = cls;
             _onChanged = onChanged;
+            _workspace = workspace;
 
             int n = human.SkillCount(cls);
             if (n > ShHuman.SkillMax) n = ShHuman.SkillMax;
@@ -360,6 +368,9 @@ namespace ShuiHuEdit.App.ViewModels.Human
         /// <summary>本窗对应的职业 id。</summary>
         public int ClassIndex { get { return _cls; } }
 
+        /// <summary>拓展修改工作区（可能为 null：未找到游戏目录时）。</summary>
+        public SkillOverlayWorkspace OverlayWorkspace { get { return _workspace; } }
+
         /// <summary>
         /// 整条导入：把 <paramref name="srcCls"/> 职业第 <paramref name="srcI"/> 条技能的 58 B
         /// 整条覆盖到当前选中的技能（复刻旧版技能表的「整条导入」）。只改内存。
@@ -410,6 +421,136 @@ namespace ShuiHuEdit.App.ViewModels.Human
                 _allEditors[k].SetValue(SkillFields.All[k].Get(_human, _cls, _selectedIndex));
             }
             for (int s = 0; s < Segments.Count; s++) Segments[s].RefreshNote();
+            RefreshResourceChoices();
+            RefreshOverlayWarning();
+        }
+
+        /// <summary>
+        /// 刷新基础页「动作块 / 特效号」的原版资源候选。候选来自 MAN/EFFECT 资源清单：
+        /// 只列原版资源（动作组按当前职业、动作码 0）；若当前基础值不在原版集合内，
+        /// 追加一个“当前值（保留）”候选，避免把旧数值静默丢掉或显示成别的资源。
+        /// 资源清单不可用时退回 Min..Max 数值输入。
+        /// </summary>
+        public void RefreshResourceChoices()
+        {
+            if (_allEditors == null || _allEditors.Length <= SkillFields.ActionFieldIndex) return;
+            SkillResourceInventory inv = _workspace != null ? _workspace.Inventory : null;
+            if (inv == null)
+            {
+                SetResourceSelectionHint(_workspace == null
+                    ? "未找到游戏目录：动作块 / 特效号暂按数值范围编辑。"
+                    : "MAN/EFFECT 资源清单不可用（" + (_workspace.InventoryError ?? "未知原因") +
+                      "）：动作块 / 特效号暂按数值范围编辑。");
+                _allEditors[SkillFields.ActionFieldIndex].SetChoices(null);
+                _allEditors[SkillFields.ActionFieldIndex].SetRangeText(null);
+                _allEditors[SkillFields.EffectFieldIndex].SetChoices(null);
+                _allEditors[SkillFields.EffectFieldIndex].SetRangeText(null);
+                return;
+            }
+            SetResourceSelectionHint("动作块 / 特效号（SE）仅选择原版 MAN / EFFECT 资源；新增动作与新特效在「拓展修改」页配置。");
+
+            int currentAction = CurrentSkillValue(SkillFields.ActionFieldIndex);
+            var actionChoices = new List<FieldChoice>();
+            bool actionFound = false;
+            for (int i = 0; i < inv.OriginalActionGroups.Count; i++)
+            {
+                ManActionGroupInfo g = inv.OriginalActionGroups[i];
+                if (g.ClassIndex != _cls || g.ActionCode != 0) continue;
+                actionChoices.Add(new FieldChoice
+                {
+                    Value = g.GroupIndex,
+                    Display = "原版组 " + g.GroupIndex.ToString(CultureInfo.InvariantCulture)
+                });
+                if (g.GroupIndex == currentAction) actionFound = true;
+            }
+            if (!actionFound)
+            {
+                actionChoices.Add(new FieldChoice
+                {
+                    Value = currentAction,
+                    Display = "当前动作组 " + currentAction.ToString(CultureInfo.InvariantCulture) +
+                              (SkillResourceBaseline.IsOriginalAction0Group(_cls, currentAction) ? "（保留）" : "（非原版）")
+                });
+            }
+            _allEditors[SkillFields.ActionFieldIndex].SetChoices(actionChoices);
+            _allEditors[SkillFields.ActionFieldIndex].SetRangeText("原版");
+
+            int currentEffect = CurrentSkillValue(SkillFields.EffectFieldIndex);
+            var effectChoices = new List<FieldChoice>();
+            effectChoices.Add(new FieldChoice { Value = 0, Display = "无特效" });
+            bool effectFound = currentEffect == 0;
+            for (int i = 0; i < inv.OriginalEffects.Count; i++)
+            {
+                EffectResourceInfo e = inv.OriginalEffects[i];
+                effectChoices.Add(new FieldChoice
+                {
+                    Value = e.EffectId,
+                    Display = "原版特效 " + e.EffectId.ToString(CultureInfo.InvariantCulture)
+                });
+                if (e.EffectId == currentEffect) effectFound = true;
+            }
+            if (!effectFound)
+            {
+                effectChoices.Add(new FieldChoice
+                {
+                    Value = currentEffect,
+                    Display = "当前特效 " + currentEffect.ToString(CultureInfo.InvariantCulture) +
+                              (SkillResourceBaseline.IsOriginalEffect(currentEffect) ? "（保留）" : "（非原版）")
+                });
+            }
+            _allEditors[SkillFields.EffectFieldIndex].SetChoices(effectChoices);
+            _allEditors[SkillFields.EffectFieldIndex].SetRangeText("原版");
+        }
+
+        /// <summary>基础页动作块/特效号下方的说明（资源清单不可用时提示数值降级）。</summary>
+        public string ResourceSelectionHint { get { return _resourceSelectionHint; } }
+
+        /// <summary>当前技能在 logic-skills.txt 里是否还有基础字段覆盖（会改变运行期有效值）。</summary>
+        public bool HasOverlayBaseWarning { get { return _overlayBaseWarningText.Length > 0; } }
+
+        /// <summary>基础字段覆盖提示文本；无覆盖为空串。</summary>
+        public string OverlayBaseWarningText { get { return _overlayBaseWarningText; } }
+
+        /// <summary>刷新当前技能在 logic-skills.txt 中的基础覆盖提示（拓展页修改/保存后由宿主调用）。</summary>
+        public void RefreshOverlayWarning()
+        {
+            string text = string.Empty;
+            if (_workspace != null && _selectedIndex >= 0 && _selectedIndex < Skills.Count)
+            {
+                SkillOverlayDefinition def = _workspace.Document.Find(_cls, _selectedIndex);
+                if (def != null)
+                {
+                    List<string> names = def.GetBaseFieldNames();
+                    if (names.Count > 0)
+                    {
+                        var described = new List<string>();
+                        for (int i = 0; i < names.Count; i++)
+                            described.Add(SkillOverlayFieldLabels.Describe(names[i]));
+                        text = "此技能在 logic-skills.txt 中还有基础字段覆盖（已保留）：" +
+                               string.Join("、", described.ToArray()) +
+                               "。基础页显示的是 HUMAN.HUM 值，游戏运行时会使用覆盖后的有效值。";
+                    }
+                }
+            }
+            if (!string.Equals(text, _overlayBaseWarningText, StringComparison.Ordinal))
+            {
+                _overlayBaseWarningText = text;
+                RaisePropertyChanged("OverlayBaseWarningText");
+                RaisePropertyChanged("HasOverlayBaseWarning");
+            }
+        }
+
+        private void SetResourceSelectionHint(string text)
+        {
+            if (string.Equals(_resourceSelectionHint, text, StringComparison.Ordinal)) return;
+            _resourceSelectionHint = text ?? string.Empty;
+            RaisePropertyChanged("ResourceSelectionHint");
+        }
+
+        private int CurrentSkillValue(int fieldIndex)
+        {
+            if (_selectedIndex < 0 || _selectedIndex >= Skills.Count) return 0;
+            return SkillFields.All[fieldIndex].Get(_human, _cls, _selectedIndex);
         }
 
         /// <summary>把一次合法编辑写进内存里的职业表。</summary>

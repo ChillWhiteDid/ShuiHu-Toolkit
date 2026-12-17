@@ -51,6 +51,12 @@ namespace ShuiHuEdit.App.ViewModels.Human
         /// <summary>段表在 <see cref="All"/> 里的起始下标。</summary>
         public const int SegmentStart = 14;
 
+        /// <summary>特效号/SE 在 <see cref="All"/> 里的下标（基础页用原版特效选择一个原版值）。</summary>
+        public const int EffectFieldIndex = 11;
+
+        /// <summary>动作块在 <see cref="All"/> 里的下标（基础页用原版动作组选择一个原版值）。</summary>
+        public const int ActionFieldIndex = 13;
+
         private static SkillFieldDef[] Build()
         {
             var list = new List<SkillFieldDef>();

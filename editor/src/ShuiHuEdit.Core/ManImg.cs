@@ -269,6 +269,41 @@ namespace ShuiHuEdit.Core
             return 0;
         }
 
+        /// <summary>
+        /// 统计某个职业里指定动作码的完整动作组数（每组 4 个朝向段，四段动作码一致）。
+        /// 用于枚举技能可用的动作组（动作码 0）以及资源管理；不解码帧载荷。
+        /// </summary>
+        /// <param name="cls">形象类（0..Na-1）。</param>
+        /// <param name="action">动作码（技能 = 0；0 基，不允许负数）。</param>
+        /// <returns>动作组数量；未打开/参数越界/表不自洽返回 -1。</returns>
+        public int ActionGroupCount(int cls, int action)
+        {
+            if (_tblA == null || _tblB == null) return -1;
+            if (cls < 0 || cls >= Na || action < 0) return -1;
+
+            int a = cls * TableItemSize;
+            int firstSeg = ByteUtil.U16(_tblA, a + 0);
+            int segCount = ByteUtil.U16(_tblA, a + 4);
+            if (firstSeg < 0 || segCount <= 0 || firstSeg + segCount > Nb) return -1;
+
+            int groups = 0;
+            int end = firstSeg + segCount;
+            for (int g = firstSeg; g + 4 <= end; g += 4)
+            {
+                bool matches = true;
+                for (int f = 0; f < 4; f++)
+                {
+                    if (ByteUtil.U16(_tblB, (g + f) * TableItemSize + 6) != action)
+                    {
+                        matches = false;
+                        break;
+                    }
+                }
+                if (matches) groups++;
+            }
+            return groups;
+        }
+
         /// <summary>解码任意 19 B 条目（供动画预览按条目下标取帧）。返回 0 = 成功。</summary>
         public int FrameEntry(int entry, out byte[] px, out int w, out int h)
         {

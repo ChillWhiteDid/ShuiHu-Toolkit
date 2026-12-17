@@ -6,12 +6,40 @@
     <!--
         技能树面板（内嵌在人物编辑页右列，原「技能（该职业）」卡片位置）：
         左 = 该职业全部 58 B 技能子项 + 记录 +0x1F 起 7 个技能槽（只读）；
-        右 = 14 个标量字段 + 攻击段表 + 提示；
-        底部 = 整条导入 / 还原本窗修改。
-        DataContext 由宿主页面设为 SkillTreeViewModel；只改内存，落盘回页面点「写入人物表」。
+        右 = 「基础修改 / 拓展修改」两个页签：基础页是原 14 个标量字段 + 攻击段表 + 提示，
+        拓展页只放原版数据无法表达的新动作/新特效、逐段 fx、形状（写 logic-skills.txt）。
+        两个页签底部都有「效果预览」开关：在当前标签页内容区下方展开页内预览，默认保留左侧技能列表；
+        预览标题栏可手动「隐藏列表」给预览让宽度，亦可「放大窗口」。拓展页底部另有保存/还原入口。
+        DataContext 由宿主页面设为 SkillTreeViewModel；基础页只改内存，落盘回页面点「写入人物表」。
         只使用主题资源键（Brush.* / Card / Text.* / Button.Accent）。
     -->
     <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+        <Style x:Key="PreviewSplitter" TargetType="{x:Type Thumb}">
+            <Setter Property="Height" Value="8" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="Cursor" Value="SizeNS" />
+            <Setter Property="ToolTip" Value="上下拖动调整预览高度" />
+            <Setter Property="Visibility" Value="Collapsed" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type Thumb}">
+                        <Grid Background="Transparent">
+                            <Border x:Name="grip" Width="56" Height="3" CornerRadius="1.5"
+                                    HorizontalAlignment="Center" VerticalAlignment="Center"
+                                    Background="{StaticResource Brush.BorderStrong}" />
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="grip" Property="Background"
+                                        Value="{StaticResource Brush.Accent}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style x:Key="FieldBox" TargetType="{x:Type TextBox}" BasedOn="{StaticResource {x:Type TextBox}}">
             <Style.Triggers>
                 <DataTrigger Binding="{Binding IsError}" Value="True">
@@ -24,6 +52,48 @@
             <Setter Property="Foreground" Value="{StaticResource Brush.TextFaint}" />
             <Setter Property="VerticalAlignment" Value="Center" />
             <Setter Property="Margin" Value="0,0,4,0" />
+        </Style>
+        <Style x:Key="LayerTab" TargetType="{x:Type ToggleButton}">
+            <Setter Property="Foreground" Value="{StaticResource Brush.TextDim}" />
+            <Setter Property="Background" Value="{StaticResource Brush.PanelAlt}" />
+            <Setter Property="BorderBrush" Value="{StaticResource Brush.Border}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="14,5" />
+            <Setter Property="MinWidth" Value="86" />
+            <Setter Property="MinHeight" Value="30" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type ToggleButton}">
+                        <Border x:Name="TabBorder"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="4" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="TabBorder" Property="Background"
+                                        Value="{StaticResource Brush.Selection}" />
+                                <Setter TargetName="TabBorder" Property="BorderBrush"
+                                        Value="{StaticResource Brush.BorderStrong}" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="TabBorder" Property="Background"
+                                        Value="{StaticResource Brush.AccentDim}" />
+                                <Setter TargetName="TabBorder" Property="BorderBrush"
+                                        Value="{StaticResource Brush.Accent}" />
+                                <Setter Property="Foreground" Value="{StaticResource Brush.Text}" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.5" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
     </UserControl.Resources>
 
@@ -44,13 +114,13 @@
 
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="240" />
-                <ColumnDefinition Width="8" />
+                <ColumnDefinition x:Name="SkillListColumn" Width="240" />
+                <ColumnDefinition x:Name="ListGapColumn" Width="8" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
             <!-- 左：技能列表 + 7 个技能槽 -->
-            <Grid Grid.Column="0">
+            <Grid x:Name="SkillListRoot" Grid.Column="0">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="*" />
                     <RowDefinition Height="Auto" />
@@ -109,12 +179,41 @@
                 </Border>
             </Grid>
 
-            <!-- 右：字段 + 段表 + 提示（可滚动） -->
-            <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto">
-                <StackPanel>
+            <!-- 右：基础修改 / 拓展修改两个页签；各自滚动 -->
+            <Grid Grid.Column="2">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,8">
+                    <ToggleButton x:Name="BaseTabButton" Content="基础修改"
+                                  Style="{StaticResource LayerTab}" IsChecked="True"
+                                  Click="OnLayerTabClick"
+                                  ToolTip="基础修改：编辑技能原始 58 B 字段与段表；动作块/特效号仅选择原版资源" />
+                    <ToggleButton x:Name="OverlayTabButton" Content="拓展修改"
+                                  Style="{StaticResource LayerTab}" Margin="6,0,0,0"
+                                  Click="OnLayerTabClick"
+                                  ToolTip="拓展修改：新增动作/特效、逐段 fx 与命中形状（写 logic-skills.txt；保存前备份，游戏启动时加载）" />
+                </StackPanel>
+                <Grid x:Name="BaseTabContent" Grid.Row="1">
+                    <Grid.RowDefinitions>
+                        <RowDefinition x:Name="BaseFieldsRow" Height="*" MinHeight="80" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition x:Name="BasePreviewRow" Height="0" />
+                    </Grid.RowDefinitions>
+                <ScrollViewer x:Name="BaseScroll" Grid.Row="0" VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
                     <Border Style="{StaticResource Card}" Padding="10">
                         <StackPanel>
                             <TextBlock Text="技能参数（58 B 子项）" Style="{StaticResource Text.CardTitle}" />
+                            <Border Background="{StaticResource Brush.PanelAlt}"
+                                    BorderBrush="{StaticResource Brush.Warn}" BorderThickness="1"
+                                    CornerRadius="4" Padding="8" Margin="0,6,0,0"
+                                    Visibility="{Binding HasOverlayBaseWarning, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="{Binding OverlayBaseWarningText}"
+                                           Foreground="{StaticResource Brush.Warn}"
+                                           TextWrapping="Wrap" LineHeight="18" />
+                            </Border>
                             <ItemsControl ItemsSource="{Binding Fields}" IsEnabled="{Binding HasSelection}">
                                 <ItemsControl.ItemsPanel>
                                     <ItemsPanelTemplate>
@@ -128,16 +227,28 @@
                                                        Width="66" ToolTip="{Binding Hint}" />
                                             <TextBox Style="{StaticResource FieldBox}" Width="58"
                                                      IsEnabled="{Binding IsEnabled}"
+                                                     Visibility="{Binding IsNumericInput, Converter={StaticResource BoolToVis}}"
                                                      Text="{Binding Text, UpdateSourceTrigger=LostFocus}"
                                                      ToolTip="{Binding Hint}"
                                                      KeyDown="OnFieldKeyDown" />
+                                            <ComboBox Width="118"
+                                                      IsEnabled="{Binding IsEnabled}"
+                                                      IsSynchronizedWithCurrentItem="False"
+                                                      Visibility="{Binding HasChoices, Converter={StaticResource BoolToVis}}"
+                                                      ItemsSource="{Binding Choices}"
+                                                      SelectedItem="{Binding SelectedChoice, Mode=TwoWay}"
+                                                      DisplayMemberPath="Display"
+                                                      ToolTip="{Binding Hint}" />
                                             <TextBlock Text="{Binding RangeText}" Style="{StaticResource Text.Faint}"
                                                        Width="48" Margin="4,0,0,0" VerticalAlignment="Center"
+                                                       Visibility="{Binding IsNumericInput, Converter={StaticResource BoolToVis}}"
                                                        TextTrimming="CharacterEllipsis" ToolTip="{Binding RangeText}" />
                                         </StackPanel>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
+                            <TextBlock Style="{StaticResource Text.Faint}" TextWrapping="Wrap" Margin="0,6,0,0"
+                                       Text="{Binding ResourceSelectionHint}" />
                         </StackPanel>
                     </Border>
 
@@ -199,11 +310,87 @@
                         </StackPanel>
                     </Border>
                 </StackPanel>
-            </ScrollViewer>
+                    </ScrollViewer>
+                    <Thumb x:Name="BasePreviewSplitter" Grid.Row="1"
+                           Style="{StaticResource PreviewSplitter}"
+                           DragDelta="OnPreviewSplitterDragDelta" />
+                    <Border x:Name="BasePreviewPanel" Grid.Row="2" Style="{StaticResource Card}"
+                            Padding="8" Visibility="Collapsed"
+                            SizeChanged="OnPreviewPanelSizeChanged">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <Grid Grid.Row="0" Margin="0,0,0,6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="BasePreviewTitle" Text="效果预览"
+                                           Style="{StaticResource Text.CardTitle}"
+                                           VerticalAlignment="Center"
+                                           TextTrimming="CharacterEllipsis" />
+                                <Button x:Name="BasePreviewListButton" Grid.Column="1"
+                                        Content="隐藏列表" Width="84" Click="OnPreviewListToggleClick"
+                                        ToolTip="暂时收起左侧技能列表，把宽度让给预览；再次点击恢复" />
+                                <Button Grid.Column="2" Content="放大窗口" Width="84" Margin="6,0,0,0"
+                                        Click="OnEnlargePreviewClick"
+                                        ToolTip="在独立的大窗口中打开当前技能的预览" />
+                            </Grid>
+                            <ContentControl x:Name="BasePreviewHost" Grid.Row="1" />
+                        </Grid>
+                    </Border>
+                </Grid>
+
+                <!-- 拓展修改页签 -->
+                <Grid x:Name="OverlayTabContent" Grid.Row="1" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition x:Name="OverlayFieldsRow" Height="*" MinHeight="80" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition x:Name="OverlayPreviewRow" Height="0" />
+                    </Grid.RowDefinitions>
+                    <ScrollViewer x:Name="OverlayScroll" Grid.Row="0" VerticalScrollBarVisibility="Auto">
+                        <human:SkillOverlayPanel x:Name="OverlayPanel" />
+                    </ScrollViewer>
+                    <Thumb x:Name="OverlayPreviewSplitter" Grid.Row="1"
+                           Style="{StaticResource PreviewSplitter}"
+                           DragDelta="OnPreviewSplitterDragDelta" />
+                    <Border x:Name="OverlayPreviewPanel" Grid.Row="2" Style="{StaticResource Card}"
+                            Padding="8" Visibility="Collapsed"
+                            SizeChanged="OnPreviewPanelSizeChanged">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <Grid Grid.Row="0" Margin="0,0,0,6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="OverlayPreviewTitle" Text="效果预览"
+                                           Style="{StaticResource Text.CardTitle}"
+                                           VerticalAlignment="Center"
+                                           TextTrimming="CharacterEllipsis" />
+                                <Button x:Name="OverlayPreviewListButton" Grid.Column="1"
+                                        Content="隐藏列表" Width="84" Click="OnPreviewListToggleClick"
+                                        ToolTip="暂时收起左侧技能列表，把宽度让给预览；再次点击恢复" />
+                                <Button Grid.Column="2" Content="放大窗口" Width="84" Margin="6,0,0,0"
+                                        Click="OnEnlargePreviewClick"
+                                        ToolTip="在独立的大窗口中打开当前技能的预览" />
+                            </Grid>
+                            <ContentControl x:Name="OverlayPreviewHost" Grid.Row="1" />
+                        </Grid>
+                    </Border>
+                </Grid>
+            </Grid>
         </Grid>
 
-        <!-- 底栏 -->
-        <Grid Grid.Row="2" Margin="0,8,0,0">
+        <!-- 基础修改底栏 -->
+        <Grid x:Name="BaseFooter" Grid.Row="2" Margin="0,8,0,0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
@@ -211,12 +398,39 @@
             <TextBlock Grid.Column="0" Text="{Binding ChangedText}" Style="{StaticResource Text.Dim}"
                        VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
             <StackPanel Grid.Column="1" Orientation="Horizontal">
-                <Button x:Name="BtnEffectPreview" Content="效果预览…" Width="100" Click="OnPreviewEffectClick"
-                        ToolTip="预览该技能的特效动画（EFFECT.LIB，按「特效号/SE」取帧）；只读预览、不写盘" />
+                <Button x:Name="BtnEffectPreview" Content="效果预览" Width="100" Click="OnPreviewEffectClick"
+                        ToolTip="在当前标签页内展开技能效果预览；预览只读不写盘" />
                 <Button Content="整条导入…" Width="100" Margin="8,0,0,0" Click="OnImportClick"
                         ToolTip="选择源职业的技能，把它的 58 B 整条覆盖到当前选中的技能（只改内存，落盘回页面）" />
                 <Button Content="还原技能修改" Width="120" Margin="8,0,0,0" Click="OnResetClick"
                         ToolTip="把技能子项恢复成本页载入时的样子（只影响内存）" />
+            </StackPanel>
+        </Grid>
+
+        <!-- 拓展修改底栏（DataContext 由代码设成 SkillOverlayViewModel） -->
+        <Grid x:Name="OverlayFooter" Grid.Row="2" Margin="0,8,0,0" Visibility="Collapsed">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,10,0">
+                <TextBlock Text="{Binding StatusText}" Style="{StaticResource Text.Dim}"
+                           FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                <TextBlock Text="保存只写 logic-skills.txt（不改 HUMAN.HUM）；hook 启动时读取一次，修改后需重启游戏。"
+                           Style="{StaticResource Text.Faint}" Margin="0,3,0,0"
+                           TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal">
+                <Button x:Name="BtnOverlayEffectPreview" Content="效果预览" Width="100"
+                        IsEnabled="{Binding CanPreview}" Click="OnOverlayPreviewClick"
+                        ToolTip="按当前有效值在当前标签页内展开预览；预览只读" />
+                <Button x:Name="BtnOverlayRevert" Content="还原拓展修改" Width="120"
+                        IsEnabled="{Binding CanRevert}" Margin="8,0,0,0" Click="OnOverlayRevertClick"
+                        ToolTip="把当前技能的拓展覆盖恢复为 logic-skills.txt 已保存的内容（其它技能不动；不写盘）" />
+                <Button x:Name="BtnOverlaySave" Content="保存拓展修改" Width="140" Margin="8,0,0,0"
+                        Style="{StaticResource Button.Accent}" IsEnabled="{Binding CanSave}"
+                        Click="OnOverlaySaveClick"
+                        ToolTip="写 logic-skills.txt（自动备份、规范字段名）；不改 HUMAN.HUM；保存后需重启游戏" />
             </StackPanel>
         </Grid>
     </Grid>
