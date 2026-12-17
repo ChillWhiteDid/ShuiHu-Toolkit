@@ -82,6 +82,17 @@
 #define SH_LOADSAVE_RVA      0x00002580u  /* game save loader: FUN_00402580(slot) */
 #define SH_SKILL_LOOKUP_BASE_RVA 0x00003020u /* skill record arithmetic: FUN_00403020 */
 #define SH_HUMAN_ROOT_RVA    0x00047D88u  /* skills root object; +2 = class/skill table */
+#define SH_SKILL_EFFECT_ALLOC_RVA 0x00032751u /* FUN_00432751: effect object malloc */
+#define SH_SKILL_EFFECT_INIT_RVA 0x00003680u   /* FUN_00403680: effect object ctor */
+#define SH_SKILL_EFFECT_CELL_RVA 0x00003930u   /* FUN_00403930: cell effect setup */
+#define SH_SKILL_EFFECT_ATTACH_RVA 0x00003780u /* FUN_00403780: frames + attach */
+#define SH_MAP_VALID_RVA     0x0000BC00u  /* FUN_0040bc00: map x/y bounds check */
+#define SH_EFFECT_TICK_RVA   0x00004320u  /* FUN_00404320: effect frame tick */
+#define SH_EFFECT_TICK_RESUME_RVA 0x00004325u
+#define SH_EFFECT_DAMAGE_RVA 0x000041E0u  /* FUN_004041e0: effect stage + damage */
+#define SH_EFFECT_FRAME_TABLE_PTR_RVA 0x0004829Au /* dword ptr -> EFFECT frame table */
+#define SH_EFFECT_HIT_TABLE_RVA 0x000435E8u /* static 60-word hit timing table */
+#define SH_DIRECTION_RVA     0x0001E3A0u  /* FUN_0041e3a0: cell pair -> facing 0..3 */
 #define SH_CHILD_HIT_RVA     0x00014290u  /* thiscall child rect hit test */
 #define SH_INPUT_MGR_GLOBAL_RVA 0x00048900u /* DAT_00448900 = input manager */
 #define SH_MOVE_RVA          0x00006000u  /* player move execution */
@@ -141,6 +152,7 @@
 #define SH_SKILL_MAX         8u
 #define SH_SKILL_SEG_COUNT   5u
 #define SH_SKILL_RECORD_SIZE 0x3Au
+#define SH_SKILL_SHAPE_MAX   64u
 
 static HMODULE g_self = NULL;
 static FILE *g_log = NULL;
@@ -204,6 +216,9 @@ typedef struct {
     short hit;
     unsigned crit;
     unsigned range;
+    unsigned shape_count;
+    short shape_dx[SH_SKILL_SHAPE_MAX];
+    short shape_dy[SH_SKILL_SHAPE_MAX];
     SH_SKILL_SEG_OVERRIDE seg[SH_SKILL_SEG_COUNT];
     unsigned char clones[SH_SKILL_SEG_COUNT][SH_SKILL_RECORD_SIZE];
 } SH_SKILL_OVERRIDE;
@@ -247,6 +262,7 @@ void *g_branch_resume = NULL;
 void *g_bgm_resume = NULL;
 void *g_skill_lookup_resume = NULL;
 void *g_skill_effect_resume = NULL;
+void *g_effect_tick_resume = NULL;
 void hp_apply_log(void *unit, int damage);
 void hp_heal_log(void *unit, int amount);
 void mp_heal_log(void *unit, int amount);
@@ -352,6 +368,9 @@ static const unsigned char k_skill_lookup_base_sig[] = {
 static const unsigned char k_skill_effect_sig[] = {
     0x6A, 0xFF, 0x68, 0xFB, 0x95, 0x43, 0x00
 };
+static const unsigned char k_effect_tick_sig[] = {
+    0x53, 0x56, 0x8B, 0xF1, 0x57
+};
 
 typedef void (__attribute__((thiscall)) *PFN_SELECT_SKILL)(void *unit, unsigned short index);
 typedef void *(__attribute__((fastcall)) *PFN_GET_SKILL)(void *unit);
@@ -367,6 +386,17 @@ typedef int (__attribute__((thiscall)) *PFN_ITEM_EFFECT)(void *target, void *use
                                                          short item_id);
 typedef void *(__attribute__((thiscall)) *PFN_SKILL_LOOKUP_BASE)(
     void *root, short class_id, short skill_index);
+typedef void *(__cdecl *PFN_SKILL_EFFECT_ALLOC)(size_t size);
+typedef void *(__attribute__((thiscall)) *PFN_SKILL_EFFECT_INIT)(
+    void *obj, void *caster);
+typedef void (__attribute__((thiscall)) *PFN_SKILL_EFFECT_CELL)(
+    void *obj, void *cell, short direction);
+typedef void (__attribute__((thiscall)) *PFN_SKILL_EFFECT_ATTACH)(
+    void *obj, short mult, short stage);
+typedef int (__attribute__((thiscall)) *PFN_MAP_VALID)(
+    void *map, short x, short y);
+typedef void (__attribute__((thiscall)) *PFN_EFFECT_DAMAGE)(void *obj);
+typedef unsigned (__cdecl *PFN_DIRECTION)(short *from, short *to);
 
 static unsigned long next_seq(void)
 {
@@ -462,7 +492,7 @@ static unsigned event_category(const char *event)
         return SH_EV_UI;
     if (!strcmp(event, "unit_move") || !strcmp(event, "unit_skill") ||
         !strcmp(event, "unit_item") || !strcmp(event, "skill_override") ||
-        !strcmp(event, "skill_effect"))
+        !strcmp(event, "skill_effect") || !strcmp(event, "skill_shape"))
         return SH_EV_UNIT;
     if (!strcmp(event, "hp_apply") || !strcmp(event, "hp_heal") ||
         !strcmp(event, "mp_heal"))
@@ -845,6 +875,11 @@ static int validate_target(HMODULE exe, char *why, size_t whycap)
             snprintf(why, whycap, "FUN_004072e0 signature mismatch");
             return 0;
         }
+        if (memcmp((const unsigned char *)exe + SH_EFFECT_TICK_RVA,
+                   k_effect_tick_sig, sizeof(k_effect_tick_sig)) != 0) {
+            snprintf(why, whycap, "FUN_00404320 signature mismatch");
+            return 0;
+        }
     }
     return 1;
 }
@@ -866,6 +901,7 @@ extern void branch_stub(void);
 extern void bgm_stub(void);
 extern void skill_lookup_stub(void);
 extern void skill_effect_stub(void);
+extern void effect_tick_stub(void);
 
 static int install_hp_hook(HMODULE exe, char *why, size_t whycap)
 {
@@ -985,6 +1021,9 @@ static int install_event_hooks(HMODULE exe, char *why, size_t whycap)
         if (!install_jump(exe, SH_SKILL_EFFECT_RVA, "skill_effect",
                           (void *)skill_effect_stub, 7, &g_skill_effect_resume,
                           SH_SKILL_EFFECT_RESUME_RVA, why, whycap)) return 0;
+        if (!install_jump(exe, SH_EFFECT_TICK_RVA, "effect_tick",
+                          (void *)effect_tick_stub, 5, &g_effect_tick_resume,
+                          SH_EFFECT_TICK_RESUME_RVA, why, whycap)) return 0;
     }
     return 1;
 }
@@ -2032,7 +2071,7 @@ static int skill_apply_base_field(SH_SKILL_OVERRIDE *d, const char *key,
         return 1;
     }
     if (!_stricmp(key, "effect") || !_stricmp(key, "fx")) {
-        if (value < 0 || value > 60) return 0;
+        if (value < 0 || value > 255) return 0;
         d->effect = (unsigned)value;
         d->base_mask |= SH_SKF_EFFECT;
         return 1;
@@ -2104,7 +2143,7 @@ static int skill_apply_seg_field(SH_SKILL_SEG_OVERRIDE *s, const char *key,
         return 1;
     }
     if (!_stricmp(key, "fx") || !_stricmp(key, "effect")) {
-        if (value < 0 || value > 60) return 0;
+        if (value < 0 || value > 255) return 0;
         s->fx = (unsigned short)value;
         s->has_fx = 1;
         return 1;
@@ -2203,6 +2242,36 @@ static void load_skill_defs(void)
                     if (!skill_apply_seg_field(&d->seg[seg], key, num))
                         errors++;
                 }
+            } else if (_stricmp(cmd, "shape") == 0) {
+                long dx, dy;
+                unsigned si;
+
+                tok = strtok(NULL, " \t\r\n");
+                if (!tok || !skill_parse_long(tok, &cls) ||
+                    cls < 0 || cls > 71) { errors++; continue; }
+                tok = strtok(NULL, " \t\r\n");
+                if (!tok || !skill_parse_long(tok, &index) ||
+                    index < 0 || index > 255) { errors++; continue; }
+                tok = strtok(NULL, " \t\r\n");
+                if (!tok || !skill_parse_long(tok, &dx) ||
+                    dx < -127 || dx > 127) { errors++; continue; }
+                tok = strtok(NULL, " \t\r\n");
+                if (!tok || !skill_parse_long(tok, &dy) ||
+                    dy < -127 || dy > 127) { errors++; continue; }
+                d = skill_find_def((unsigned)cls, (unsigned)index, 1);
+                if (!d) { errors++; continue; }
+                for (si = 0; si < d->shape_count; ++si) {
+                    if (d->shape_dx[si] == (short)dx &&
+                        d->shape_dy[si] == (short)dy) break;
+                }
+                if (si < d->shape_count) continue; /* duplicate cell */
+                if (d->shape_count >= SH_SKILL_SHAPE_MAX) {
+                    errors++;
+                    continue;
+                }
+                d->shape_dx[d->shape_count] = (short)dx;
+                d->shape_dy[d->shape_count] = (short)dy;
+                ++d->shape_count;
             } else {
                 errors++;
             }
@@ -2210,10 +2279,14 @@ static void load_skill_defs(void)
         fclose(f);
     }
     {
-        char detail[128];
+        char detail[160];
+        unsigned shape_defs = 0, si;
+        for (si = 0; si < g_skill_def_count; ++si) {
+            if (g_skill_defs[si].shape_count) ++shape_defs;
+        }
         snprintf(detail, sizeof(detail),
-                 "\"opened\":%d,\"defs\":%u,\"errors\":%u",
-                 opened, g_skill_def_count, errors);
+                 "\"opened\":%d,\"defs\":%u,\"errors\":%u,\"shapes\":%u",
+                 opened, g_skill_def_count, errors, shape_defs);
         log_json_event("skill_file", detail);
     }
 }
@@ -2316,27 +2389,148 @@ void *skill_lookup_override(void *unit)
     return clone;
 }
 
+/* Spawn one zero-width cell effect for every configured cell offset.  The
+ * cells reuse the game's own 0x4B effect objects, but do not expand (width=0),
+ * so each cell applies the normal stage-2 damage/heal exactly once. */
+static unsigned skill_spawn_shape(void *unit, SH_SKILL_OVERRIDE *d, int mult)
+{
+    PFN_SKILL_EFFECT_ALLOC alloc;
+    PFN_SKILL_EFFECT_INIT init;
+    PFN_SKILL_EFFECT_CELL cell_init;
+    PFN_SKILL_EFFECT_ATTACH attach;
+    PFN_MAP_VALID map_valid;
+    PFN_DIRECTION direction;
+    void *map;
+    short tx, ty, tz;
+    unsigned i, spawned = 0, dir = 0;
+
+    if (!g_exe_base || !unit || IsBadReadPtr(unit, 0x120) || !d ||
+        d->shape_count == 0)
+        return 0;
+    tx = (short)read_i16(unit, 0x116);
+    ty = (short)read_i16(unit, 0x118);
+    tz = (short)read_i16(unit, 0x11A);
+    map = (void *)(uintptr_t)read_u32(unit, 0x10);
+    if (!map || IsBadReadPtr(map, 0x18)) return 0;
+    direction = (PFN_DIRECTION)((unsigned char *)g_exe_base + SH_DIRECTION_RVA);
+    dir = direction((short *)((unsigned char *)unit + 0x0A),
+                    (short *)((unsigned char *)unit + 0x116));
+    map_valid = (PFN_MAP_VALID)((unsigned char *)g_exe_base + SH_MAP_VALID_RVA);
+    alloc = (PFN_SKILL_EFFECT_ALLOC)((unsigned char *)g_exe_base +
+                                     SH_SKILL_EFFECT_ALLOC_RVA);
+    init = (PFN_SKILL_EFFECT_INIT)((unsigned char *)g_exe_base +
+                                   SH_SKILL_EFFECT_INIT_RVA);
+    cell_init = (PFN_SKILL_EFFECT_CELL)((unsigned char *)g_exe_base +
+                                        SH_SKILL_EFFECT_CELL_RVA);
+    attach = (PFN_SKILL_EFFECT_ATTACH)((unsigned char *)g_exe_base +
+                                       SH_SKILL_EFFECT_ATTACH_RVA);
+    for (i = 0; i < d->shape_count; ++i) {
+        short x = (short)(tx + d->shape_dx[i]);
+        short y = (short)(ty + d->shape_dy[i]);
+        short cell[3];
+        void *mem, *obj;
+
+        if (!map_valid(map, x, y)) continue;
+        mem = alloc(0x4B);
+        if (!mem) continue;
+        obj = init(mem, unit);
+        if (!obj) continue;
+        cell[0] = x;
+        cell[1] = y;
+        cell[2] = tz;
+        cell_init(obj, cell, (short)dir);
+        write_u16(obj, 0x41, 0);            /* no further expansion */
+        ((unsigned char *)obj)[0x20] &= (unsigned char)0xFE;
+        attach(obj, (short)mult, 0);
+        ++spawned;
+    }
+    return spawned;
+}
+
 /* Called from the FUN_004072e0 entry stub after the segment lookup has
- * already happened.  Only custom skills are logged. */
-void skill_effect_log(void *unit, int mult)
+ * already happened.  Returns 1 when a custom shape replaced the original
+ * range-effect object, 0 when the caller must run the original function. */
+int skill_effect_override(void *unit, int mult)
 {
     unsigned cls, index, seg;
     void *record;
-    char detail[256];
+    SH_SKILL_OVERRIDE *d;
+    char detail[320];
 
-    if (!g_skills_enabled || !unit || IsBadReadPtr(unit, 0x94)) return;
+    if (!g_skills_enabled || !unit || IsBadReadPtr(unit, 0x120)) return 0;
     cls = read_u16(unit, 0x24);
     index = read_u16(unit, 0x92);
-    if (!skill_find_def(cls, index, 0)) return;
+    d = skill_find_def(cls, index, 0);
+    if (!d) return 0;
     record = skill_lookup_override(unit);
     seg = read_u16(unit, 0x90);
     if (seg >= SH_SKILL_SEG_COUNT) seg = 0;
+    if (d->shape_count > 0) {
+        unsigned spawned = skill_spawn_shape(unit, d, mult);
+        snprintf(detail, sizeof(detail),
+                 "\"class_id\":%u,\"skill\":%u,\"segment\":%u,"
+                 "\"effect\":%u,\"mult\":%d,\"target_x\":%d,"
+                 "\"target_y\":%d,\"target_z\":%d,\"cells\":%u,"
+                 "\"spawned\":%u",
+                 cls, index, seg, record ? read_u16(record, 0x06) : 0,
+                 mult, read_i16(unit, 0x116), read_i16(unit, 0x118),
+                 read_i16(unit, 0x11A), d->shape_count, spawned);
+        log_json_event("skill_shape", detail);
+        return 1;
+    }
     snprintf(detail, sizeof(detail),
              "\"class_id\":%u,\"skill\":%u,\"segment\":%u,"
              "\"effect\":%u,\"mult\":%d,\"frame\":%d",
              cls, index, seg, record ? read_u16(record, 0x06) : 0,
              mult, read_i16(unit, 0x08));
     log_json_event("skill_effect", detail);
+    return 0;
+}
+
+/* Reimplementation of FUN_00404320.  The original function indexes a 60-word
+ * static hit-timing table; custom EFFECT.LIB entries (frame >= 60) use hit=1.
+ * It is installed only while logic_skills=1. */
+void effect_tick_override(void *obj)
+{
+    PFN_EFFECT_DAMAGE damage;
+    unsigned table_ptr;
+    unsigned char flags;
+    int frame, first, last, cur, hit;
+    void *caster;
+
+    if (!g_exe_base || !obj || IsBadReadPtr(obj, 0x4B)) return;
+    frame = read_i16(obj, 0x06);
+    if (frame < 0 || frame > 255) return;
+    table_ptr = read_u32((unsigned char *)g_exe_base +
+                         SH_EFFECT_FRAME_TABLE_PTR_RVA, 0);
+    if (!table_ptr) return;
+    first = read_i16((void *)(uintptr_t)table_ptr, (unsigned)frame * 8);
+    last = read_i16((void *)(uintptr_t)table_ptr, (unsigned)frame * 8 + 2);
+    cur = read_i16(obj, 0x08) + 1;
+    write_u16(obj, 0x08, (unsigned)(unsigned short)cur);
+    flags = (unsigned char)read_u8(obj, 0x20);
+    if ((flags & 4u) != 0) {
+        if (frame < 60) {
+            hit = read_i16((unsigned char *)g_exe_base + SH_EFFECT_HIT_TABLE_RVA,
+                           (unsigned)frame * 2);
+        } else {
+            hit = 1;
+        }
+        if (cur - first == hit) {
+            damage = (PFN_EFFECT_DAMAGE)((unsigned char *)g_exe_base +
+                                         SH_EFFECT_DAMAGE_RVA);
+            damage(obj);
+        }
+    }
+    if (cur > last) {
+        write_u16(obj, 0x08, (unsigned)(unsigned short)first);
+        caster = (void *)(uintptr_t)read_u32(obj, 0x47);
+        if (caster) {
+            unsigned short count = (unsigned short)read_u16(caster, 0x125);
+            write_u16(caster, 0x125, (unsigned)(unsigned short)(count - 1));
+        }
+        write_u16(obj, 0x04, read_u16(obj, 0x04) & 0xFFFCu);
+    }
 }
 
 void unit_command_log(void *unit, int command_id)
@@ -4433,7 +4627,7 @@ __declspec(dllexport) int __cdecl ShuiHuHook_Init(void)
                  "\"i02\":\"line-commands+wait+select+button+ring+f11+useitem+teleport+shop-buttons+menu+config+ui+flowset+loadsave\","
                  "\"i03\":\"flow-next+level-table+branch+bgm-clamp+flow-cond\",\"flow_enabled\":%d,"
                  "\"flow_f11\":%d,"
-                 "\"i04\":\"skill-override\",\"skill_enabled\":%d,\"skill_defs\":%u,"
+                 "\"i04\":\"skill-override+effect-tick\",\"skill_enabled\":%d,\"skill_defs\":%u,"
                  "\"level_overrides\":%d,\"level_limit\":%d,\"level_expanded\":%d",
                  g_event_mask, (unsigned long)(g_log_limit / 1024u),
                  g_action_checks, g_flow_enabled, g_flow_f11, g_skills_enabled,

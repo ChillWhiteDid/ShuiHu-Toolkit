@@ -292,10 +292,29 @@ _skill_effect_stub:
     movswl 40(%esp), %edx
     pushl %edx
     pushl %eax
-    call _skill_effect_log
+    call _skill_effect_override
     addl $8, %esp
+    testl %eax, %eax
+    jnz .L_skill_effect_handled
     popal
     popfl
     /* original: PUSH -1; PUSH 0x004395fb */
     .byte 0x6A, 0xFF, 0x68, 0xFB, 0x95, 0x43, 0x00
     jmp *_g_skill_effect_resume
+.L_skill_effect_handled:
+    popal
+    popfl
+    ret $4
+
+/* FUN_00404320(effect*): per-tick effect frame progression and hit trigger. */
+    .globl _effect_tick_stub
+_effect_tick_stub:
+    pushfl
+    pushal
+    movl 24(%esp), %eax
+    pushl %eax
+    call _effect_tick_override
+    addl $4, %esp
+    popal
+    popfl
+    ret

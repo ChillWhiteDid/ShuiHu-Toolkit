@@ -1,5 +1,5 @@
 ﻿<#
-  logic-skill-e2e.ps1 - I-04 自定义技能记录覆盖最小原型测试
+  logic-skill-e2e.ps1 - I-04 技能覆盖 / 自定义形状 / 新资源原型测试
 
   流程：启动游戏（跳过片头）→ 新游戏进 N01 → 关闭条件面板/打开指令环
         → 关闭指令环 → 把王進移到 (6,9) → 施放技能 1 打目标 4。
@@ -8,6 +8,10 @@
         段 1 在 frame=12、倍率 20、特效 4。
   通过 skill_override 事件检查段 0/1/2 依次出现且 effects 为 12/4/39，
   并检查 unit_skill 与 hp_apply。
+  加 -Shape 时追加 5 格自定义 cell（目标中心及东向延伸 2 格等），检查
+  skill_shape 事件及两个目标格（x=6 与 x=8, y=10）的伤害；不加时检查原始逐段特效生成。
+  加 -Resources 时先备份 MAN.LIB/EFFECT.LIB，追加一个 MAN 动作组和新 EFFECT 编号，
+  用新动作组 action、新特效 fx 和 5 格自定义形状执行施放，结束后恢复原 LIB 并校验哈希。
 
   前置：已构建 bin\ShuiHuDDraw.dll 与 bin\shuihu-hook.dll；当前没有 ShuiHu 进程。
   会临时改写 bin\shim.ini 的 logic/input/logic_skills，写 bin\logic-skills.txt，
@@ -15,10 +19,14 @@
 
   用法：
     powershell -NoProfile -ExecutionPolicy Bypass -File tools\logic-skill-e2e.ps1
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools\logic-skill-e2e.ps1 -Shape
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools\logic-skill-e2e.ps1 -Resources
 #>
 [CmdletBinding()]
 param(
-    [int]$TimeoutSec = 150
+    [int]$TimeoutSec = 150,
+    [switch]$Shape,
+    [switch]$Resources
 )
 
 $ErrorActionPreference = 'Stop'
@@ -31,6 +39,9 @@ $logFile = Join-Path $bin 'logic.jsonl'
 $shimLog = Join-Path $bin 'shim.log'
 $sessionFile = Join-Path $bin 'session.json'
 $skillFile = Join-Path $bin 'logic-skills.txt'
+$effectLib = Join-Path $root 'out\game\Data\EFFECT.LIB'
+$manLib = Join-Path $root 'out\game\Data\MAN.LIB'
+$packer = Join-Path $root 'tools\man-effect-pack.ps1'
 
 function Get-LogicEvents {
     if (-not (Test-Path -LiteralPath $logFile)) { return @() }
@@ -115,6 +126,12 @@ $exitCode = 0
 $skillExisted = $false
 $originalSkill = $null
 $testStarted = Get-Date
+$resourceDir = $null
+$resourceSwapped = $false
+$effectHash = $null
+$manHash = $null
+$newEffectId = 0
+$newActionIndex = 0
 
 try {
     if (-not (Test-Path -LiteralPath (Join-Path $bin 'shuihu-hook.dll'))) { throw '缺少 bin\shuihu-hook.dll，先运行 build\build-hook.bat' }
@@ -129,16 +146,80 @@ try {
         throw ('已有 ShuiHu 进程在运行 pid=' + (($running | ForEach-Object Id) -join ',') + '；请先关闭')
     }
 
+    $useShape = ($Shape -or $Resources)
+    if ($Resources) {
+        if (-not (Test-Path -LiteralPath $packer)) { throw ('缺少资源打包工具: ' + $packer) }
+        if (-not (Test-Path -LiteralPath $effectLib) -or -not (Test-Path -LiteralPath $manLib)) {
+            throw '缺少 out\game\Data\EFFECT.LIB 或 MAN.LIB'
+        }
+        $resourceDir = Join-Path ([IO.Path]::GetTempPath()) ('shuihu-resource-e2e-' + [Guid]::NewGuid().ToString('N'))
+        if (Test-Path -LiteralPath $resourceDir) { throw ('临时目录已存在: ' + $resourceDir) }
+        New-Item -ItemType Directory -Path $resourceDir -Force | Out-Null
+        Write-Host ('[INFO] 资源测试备份目录: ' + $resourceDir)
+        $effectHash = (Get-FileHash -LiteralPath $effectLib -Algorithm SHA256).Hash
+        $manHash = (Get-FileHash -LiteralPath $manLib -Algorithm SHA256).Hash
+        $effectBackup = Join-Path $resourceDir 'EFFECT.ORIG.LIB'
+        $manBackup = Join-Path $resourceDir 'MAN.ORIG.LIB'
+        $effectNew = Join-Path $resourceDir 'EFFECT.NEW.LIB'
+        $manNew = Join-Path $resourceDir 'MAN.NEW.LIB'
+        Copy-Item -LiteralPath $effectLib -Destination $effectBackup -Force
+        Copy-Item -LiteralPath $manLib -Destination $manBackup -Force
+        if ((Get-FileHash -LiteralPath $effectBackup -Algorithm SHA256).Hash -ne $effectHash -or
+            (Get-FileHash -LiteralPath $manBackup -Algorithm SHA256).Hash -ne $manHash) {
+            throw '资源备份哈希校验失败'
+        }
+        $resourceSwapped = $true
+        $effectOut = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $packer `
+            -Mode Effect -InputPath $effectLib -OutputPath $effectNew -Frames 5 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            throw ('EFFECT 打包失败(exit=' + $LASTEXITCODE + '): ' + (($effectOut | Out-String).Trim()))
+        }
+        $manOut = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $packer `
+            -Mode Man -InputPath $manLib -OutputPath $manNew -Class 1 -ActionCode 0 -SourceGroup 3 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            throw ('MAN 打包失败(exit=' + $LASTEXITCODE + '): ' + (($manOut | Out-String).Trim()))
+        }
+        $effectLine = @($effectOut | Where-Object { $_ -match '^new_effect_id=\d+$' })
+        $manLine = @($manOut | Where-Object { $_ -match '^new_action_index=\d+$' })
+        if ($effectLine.Count -lt 1 -or $manLine.Count -lt 1) {
+            throw ('无法解析资源打包结果: EFFECT=' + (($effectOut | Out-String).Trim()) +
+                   ' MAN=' + (($manOut | Out-String).Trim()))
+        }
+        $newEffectId = [int]([regex]::Match([string]$effectLine[0], 'new_effect_id=(\d+)').Groups[1].Value)
+        $newActionIndex = [int]([regex]::Match([string]$manLine[0], 'new_action_index=(\d+)').Groups[1].Value)
+        if (-not (Test-Path -LiteralPath $effectNew) -or -not (Test-Path -LiteralPath $manNew)) {
+            throw '资源打包未生成输出文件'
+        }
+        Copy-Item -LiteralPath $effectNew -Destination $effectLib -Force
+        Copy-Item -LiteralPath $manNew -Destination $manLib -Force
+        Write-Host ('[INFO] 已加载新资源: EFFECT id=' + $newEffectId + '，MAN action=' + $newActionIndex)
+    }
+
     $originalIni = [IO.File]::ReadAllBytes($ini)
     $skillExisted = Test-Path -LiteralPath $skillFile
     if ($skillExisted) { $originalSkill = [IO.File]::ReadAllBytes($skillFile) }
     Set-ShimKey 'logic' '1'
     Set-ShimKey 'input' '1'
     Set-ShimKey 'logic_skills' '1'
-    $skillText = "# I-04: class=1 skill=1, action=2 width=2, two timing fx`r`n" +
-        "skill 1 1 action=2 width=2`r`n" +
-        "seg 1 1 0 frame=5 mult=10 dir=0 fx=12`r`n" +
-        "seg 1 1 1 frame=12 mult=20 dir=0 fx=4`r`n"
+    $expectedAction = 2
+    $fx0 = 12
+    $mult1 = 20
+    if ($Resources) {
+        $expectedAction = $newActionIndex
+        $fx0 = $newEffectId
+        $mult1 = 0
+    }
+    $skillText = "# I-04: class=1 skill=1, action=$expectedAction width=2, two timing fx`r`n" +
+        "skill 1 1 action=$expectedAction width=2`r`n" +
+        "seg 1 1 0 frame=5 mult=10 dir=0 fx=$fx0`r`n" +
+        "seg 1 1 1 frame=12 mult=$mult1 dir=0 fx=4`r`n"
+    if ($useShape) {
+        $skillText += "shape 1 1 0 0`r`n" +
+            "shape 1 1 1 0`r`n" +
+            "shape 1 1 2 0`r`n" +
+            "shape 1 1 0 1`r`n" +
+            "shape 1 1 0 -1`r`n"
+    }
     [IO.File]::WriteAllText($skillFile, $skillText, [Text.Encoding]::ASCII)
     Remove-Item -LiteralPath $cmdFile -Force -ErrorAction SilentlyContinue
 
@@ -156,7 +237,7 @@ try {
     Write-Host ('[INFO] 游戏已启动 pid=' + $gamePid)
 
     . (Join-Path $root 'tools\intro-skip.ps1')
-    $hwnd = Wait-GameTitle -ProcessId $gamePid -LogPath $shimLog
+    $hwnd = Wait-GameTitle -ProcessId $gamePid -LogPath $shimLog -AfterIntroWaitSec 16
     if ($hwnd -eq [IntPtr]::Zero) { throw '未等到游戏窗口' }
 
     $deadline = (Get-Date).AddSeconds(20)
@@ -172,17 +253,22 @@ try {
     if ($null -eq $installed) { throw 'logic 层未安装（检查 shim.ini logic=1 与 hook DLL）' }
     if ([int]$installed.skill_enabled -ne 1) { throw ('skill_enabled 应为 1: ' + $installed.skill_enabled) }
     if ([int]$installed.skill_defs -ne 1) { throw ('skill_defs 应为 1: ' + $installed.skill_defs) }
-    if ($installed.i04 -notmatch 'skill-override') { throw ('hook_installed 未声明 i04: ' + $installed.i04) }
+    if ($installed.i04 -notmatch 'skill-override' -or $installed.i04 -notmatch 'effect-tick') {
+        throw ('hook_installed 未声明 i04 完整能力: ' + $installed.i04)
+    }
     $skillFileEvents = @(Get-LogicEvents | Where-Object { $_.event -eq 'skill_file' })
+    $expectShapes = 0
+    if ($useShape) { $expectShapes = 1 }
     if ($skillFileEvents.Count -ne 1 -or [int]$skillFileEvents[0].opened -ne 1 -or
-        [int]$skillFileEvents[0].defs -ne 1 -or [int]$skillFileEvents[0].errors -ne 0) {
+        [int]$skillFileEvents[0].defs -ne 1 -or [int]$skillFileEvents[0].errors -ne 0 -or
+        [int]$skillFileEvents[0].shapes -ne $expectShapes) {
         throw ('skill_file 事件不符: ' + ($skillFileEvents | ConvertTo-Json -Compress))
     }
-    Write-Host '[PASS] hook_installed.i04=skill-override，技能文件解析 defs=1/errors=0'
+    Write-Host '[PASS] hook_installed.i04=skill-override+effect-tick，技能文件解析 defs=1/errors=0'
 
     # 新游戏 → 建角 → 第一关对话；与 logic-e2e.ps1 相同的导航。
     $before = Get-MaxSeq
-    $lines = @('wait 2000', 'button title_newgame', 'wait 2500', 'button char_confirm', 'wait 18000')
+    $lines = @('wait 4000', 'button title_newgame', 'wait 2500', 'button char_confirm', 'wait 18000')
     for ($i = 0; $i -lt 32; $i++) {
         $lines += 'click 320 400'
         $lines += 'wait 700'
@@ -228,14 +314,14 @@ try {
 
     $ovAll = @($all | Where-Object { $_.event -eq 'skill_override' -and [int]$_.class_id -eq 1 -and [int]$_.skill -eq 1 })
     $expected = @(
-        @{ Segment = 0; Effect = 12 },
+        @{ Segment = 0; Effect = $fx0 },
         @{ Segment = 1; Effect = 4 },
         @{ Segment = 2; Effect = 39 }
     )
     foreach ($want in $expected) {
         $hit = $ovAll | Where-Object {
             [int]$_.segment -eq $want.Segment -and [int]$_.effect -eq $want.Effect -and
-            [int]$_.action -eq 2 -and [int]$_.width -eq 2
+            [int]$_.action -eq $expectedAction -and [int]$_.width -eq 2
         }
         if (-not $hit) {
             throw ('缺少 skill_override segment=' + $want.Segment + ' effect=' + $want.Effect +
@@ -247,19 +333,54 @@ try {
     if (-not $seg1New -or -not $seg2New) {
         throw ('施放后的段推进不完整: ' + (($new | Where-Object { $_.event -eq 'skill_override' }) | ConvertTo-Json -Compress))
     }
-    $fxNew = @($new | Where-Object { $_.event -eq 'skill_effect' -and [int]$_.class_id -eq 1 -and [int]$_.skill -eq 1 })
-    $fx0 = $fxNew | Where-Object { [int]$_.segment -eq 0 -and [int]$_.effect -eq 12 -and [int]$_.mult -eq 10 }
-    $fx1 = $fxNew | Where-Object { [int]$_.segment -eq 1 -and [int]$_.effect -eq 4 -and [int]$_.mult -eq 20 }
-    if (-not $fx0 -or -not $fx1) {
-        throw ('缺少两段特效生成: ' + ($fxNew | ConvertTo-Json -Compress))
+    if ($useShape) {
+        $shapeNew = @($new | Where-Object { $_.event -eq 'skill_shape' -and [int]$_.class_id -eq 1 -and [int]$_.skill -eq 1 })
+        $sh0 = $shapeNew | Where-Object { [int]$_.segment -eq 0 -and [int]$_.effect -eq $fx0 -and [int]$_.mult -eq 10 -and [int]$_.cells -eq 5 -and [int]$_.spawned -eq 5 }
+        $sh1 = $null
+        if ($mult1 -ne 0) {
+            $sh1 = $shapeNew | Where-Object { [int]$_.segment -eq 1 -and [int]$_.effect -eq 4 -and [int]$_.mult -eq $mult1 -and [int]$_.cells -eq 5 -and [int]$_.spawned -eq 5 }
+        }
+        if (-not $sh0 -or ($mult1 -ne 0 -and -not $sh1)) {
+            throw ('缺少两段自定义形状生成: ' + ($shapeNew | ConvertTo-Json -Compress))
+        }
+    } else {
+        $fxNew = @($new | Where-Object { $_.event -eq 'skill_effect' -and [int]$_.class_id -eq 1 -and [int]$_.skill -eq 1 })
+        $fxEvent0 = $fxNew | Where-Object { [int]$_.segment -eq 0 -and [int]$_.effect -eq 12 -and [int]$_.mult -eq 10 }
+        $fxEvent1 = $fxNew | Where-Object { [int]$_.segment -eq 1 -and [int]$_.effect -eq 4 -and [int]$_.mult -eq 20 }
+        if (-not $fxEvent0 -or -not $fxEvent1) {
+            throw ('缺少两段特效生成: ' + ($fxNew | ConvertTo-Json -Compress))
+        }
     }
     if (-not ($new | Where-Object { $_.event -eq 'hp_apply' -and [int]$_.team -eq 2 -and [int]$_.damage -gt 0 })) {
         throw '技能未造成 hp_apply 伤害'
     }
-    Write-Host '[PASS] skill_override：class=1 skill=1，走段 0→1→2，effect 12/4/39，action=2，width=2'
-    Write-Host '[PASS] skill_effect：段 0 生成 effect=12/mult=10，段 1 生成 effect=4/mult=20'
+    if ($useShape) {
+        $hpNear = @($new | Where-Object { $_.event -eq 'hp_apply' -and [int]$_.team -eq 2 -and [int]$_.x -eq 6 -and [int]$_.y -eq 10 -and [int]$_.damage -gt 0 })
+        $hpEast = @($new | Where-Object { $_.event -eq 'hp_apply' -and [int]$_.team -eq 2 -and [int]$_.x -eq 8 -and [int]$_.y -eq 10 -and [int]$_.damage -gt 0 })
+        if (-not $hpNear -or -not $hpEast) {
+            throw ('形状未同时命中中心与东侧敌人: ' + (($new | Where-Object { $_.event -eq 'hp_apply' }) | ConvertTo-Json -Compress))
+        }
+    }
+    Write-Host ('[PASS] skill_override：class=1 skill=1，走段 0→1→2，effect ' + $fx0 + '/4/39，action=' + $expectedAction + '，width=2')
+    if ($useShape) {
+        if ($mult1 -ne 0) {
+            Write-Host ('[PASS] skill_shape：段 0/1 各生成 5 格自定义 cell（effect ' + $fx0 + '/4，mult 10/' + $mult1 + '）')
+        } else {
+            Write-Host ('[PASS] skill_shape：段 0 生成 5 格自定义 cell（effect ' + $fx0 + '，mult 10）')
+        }
+        Write-Host '[PASS] 自定义形状命中中心 (6,10) 与东侧延伸格 (8,10) 两个敌人'
+    } else {
+        Write-Host '[PASS] skill_effect：段 0 生成 effect=12/mult=10，段 1 生成 effect=4/mult=20'
+    }
     Write-Host '[PASS] 自定义技能：unit_skill 命中士兵，产生 hp_apply 伤害'
-    Write-Host '[PASS] I-04 技能记录覆盖最小原型测试通过'
+    if ($Resources) {
+        Write-Host ('[PASS] 新资源：MAN 动作组 action=' + $newActionIndex + ' 与新 EFFECT id=' + $newEffectId + ' 实际驱动施放并造成伤害')
+        Write-Host '[PASS] I-04 新资源（MAN/EFFECT 追加）测试通过'
+    } elseif ($useShape) {
+        Write-Host '[PASS] I-04 自定义形状原型测试通过'
+    } else {
+        Write-Host '[PASS] I-04 技能记录覆盖原型测试通过'
+    }
 }
 catch {
     $exitCode = 1
@@ -285,6 +406,33 @@ finally {
         if ($left.Count -eq 0) { break }
         foreach ($p in $left) { try { $p.Kill() } catch { } }
         Start-Sleep -Milliseconds 200
+    }
+    if ($resourceDir -and (Test-Path -LiteralPath $resourceDir)) {
+        if ($resourceSwapped) {
+            $effectBackup = Join-Path $resourceDir 'EFFECT.ORIG.LIB'
+            $manBackup = Join-Path $resourceDir 'MAN.ORIG.LIB'
+            $restoreOk = $true
+            try {
+                Copy-Item -LiteralPath $effectBackup -Destination $effectLib -Force
+                Copy-Item -LiteralPath $manBackup -Destination $manLib -Force
+                if ((Get-FileHash -LiteralPath $effectLib -Algorithm SHA256).Hash -ne $effectHash -or
+                    (Get-FileHash -LiteralPath $manLib -Algorithm SHA256).Hash -ne $manHash) {
+                    $restoreOk = $false
+                }
+            } catch {
+                $restoreOk = $false
+                Write-Host ('[FAIL] 资源恢复异常: ' + $_.Exception.Message)
+            }
+            if ($restoreOk) {
+                Write-Host '[INFO] MAN.LIB/EFFECT.LIB 已恢复并校验哈希'
+                Remove-Item -LiteralPath $resourceDir -Recurse -Force -ErrorAction SilentlyContinue
+            } else {
+                Write-Host ('[FAIL] MAN.LIB/EFFECT.LIB 恢复校验失败；备份保留在: ' + $resourceDir)
+                $exitCode = 1
+            }
+        } else {
+            Remove-Item -LiteralPath $resourceDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
     }
     Remove-Item -LiteralPath $cmdFile -Force -ErrorAction SilentlyContinue
     if ($skillExisted) {
