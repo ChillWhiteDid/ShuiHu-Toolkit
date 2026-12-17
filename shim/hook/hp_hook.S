@@ -266,3 +266,36 @@ _bgm_stub:
     /* original: MOV AL, [0x00447CB3] */
     .byte 0xA0, 0xB3, 0x7C, 0x44, 0x00
     jmp *_g_bgm_resume
+
+/* FUN_00408a50(unit): current skill record lookup.
+ * Replaced wholesale while logic_skills=1; the C helper falls back to the
+ * original FUN_00403020 lookup for skills without an override. */
+    .globl _skill_lookup_stub
+_skill_lookup_stub:
+    pushfl
+    pushal
+    movl 24(%esp), %eax        /* saved ECX = unit */
+    pushl %eax
+    call _skill_lookup_override
+    addl $4, %esp
+    movl %eax, 28(%esp)        /* return value in saved EAX slot */
+    popal
+    popfl
+    ret
+
+/* FUN_004072e0(unit, short mult): spawns a range effect object. */
+    .globl _skill_effect_stub
+_skill_effect_stub:
+    pushfl
+    pushal
+    movl 24(%esp), %eax
+    movswl 40(%esp), %edx
+    pushl %edx
+    pushl %eax
+    call _skill_effect_log
+    addl $8, %esp
+    popal
+    popfl
+    /* original: PUSH -1; PUSH 0x004395fb */
+    .byte 0x6A, 0xFF, 0x68, 0xFB, 0x95, 0x43, 0x00
+    jmp *_g_skill_effect_resume

@@ -60,6 +60,9 @@
 #define SH_EXEC_CMD_RVA      0x00009690u  /* player command executor */
 #define SH_SELECT_SKILL_RVA  0x00008A70u  /* select skill by index */
 #define SH_GET_SKILL_RVA     0x00008A50u  /* current-skill record lookup */
+#define SH_GET_SKILL_RESUME_RVA 0x00008A57u
+#define SH_SKILL_EFFECT_RVA  0x000072E0u  /* range effect object spawn */
+#define SH_SKILL_EFFECT_RESUME_RVA 0x000072E7u
 #define SH_VICTORY_RVA       0x000117D0u  /* PAB 0x1D: victory ending */
 #define SH_VICTORY_RESUME_RVA 0x000117D7u
 #define SH_DEFEAT_RVA        0x00011A90u  /* PAB 0x1E: failure ending */
@@ -77,6 +80,8 @@
 #define SH_BGM_RESUME_RVA    0x00023975u  /* after MOV AL, [0x00447CB3] */
 #define SH_BGM_LAST_INDEX    141
 #define SH_LOADSAVE_RVA      0x00002580u  /* game save loader: FUN_00402580(slot) */
+#define SH_SKILL_LOOKUP_BASE_RVA 0x00003020u /* skill record arithmetic: FUN_00403020 */
+#define SH_HUMAN_ROOT_RVA    0x00047D88u  /* skills root object; +2 = class/skill table */
 #define SH_CHILD_HIT_RVA     0x00014290u  /* thiscall child rect hit test */
 #define SH_INPUT_MGR_GLOBAL_RVA 0x00048900u /* DAT_00448900 = input manager */
 #define SH_MOVE_RVA          0x00006000u  /* player move execution */
@@ -126,12 +131,16 @@
 #define SH_FLOW_FILE_NAME    L"logic-flow.txt"
 #define SH_BRANCH_FILE_NAME  L"logic-flow-branch.txt"
 #define SH_LEVELS_FILE_NAME  L"logic-levels.txt"
+#define SH_SKILL_FILE_NAME   L"logic-skills.txt"
 #define SH_LEVEL_NAME_MAX    96u
 #define SH_LEVEL_SLOTS_ORIG  76u
 #define SH_LEVEL_LIMIT_MAX   127u
 #define SH_FLOW_VAR_COUNT    16u
 #define SH_FLOW_VAR_NAME     32u
 #define SH_FLOW_VAR_VALUE    48u
+#define SH_SKILL_MAX         8u
+#define SH_SKILL_SEG_COUNT   5u
+#define SH_SKILL_RECORD_SIZE 0x3Au
 
 static HMODULE g_self = NULL;
 static FILE *g_log = NULL;
@@ -150,11 +159,59 @@ static int g_level_override_count = 0;
 static int g_flow_f11 = 1;             /* logic_flow_f11: apply flow table to F11 */
 static char g_flow_var_names[SH_FLOW_VAR_COUNT][SH_FLOW_VAR_NAME];
 static char g_flow_var_values[SH_FLOW_VAR_COUNT][SH_FLOW_VAR_VALUE];
+static int g_skills_enabled = 0;       /* logic_skills: custom skill record overrides */
 static int g_level_limit = SH_LEVEL_SLOTS_ORIG;
 static int g_level_expanded = 0;
 static char g_level_override_names[SH_LEVEL_LIMIT_MAX][SH_LEVEL_NAME_MAX];
 static char *g_level_table[SH_LEVEL_LIMIT_MAX];
 static char g_empty_level_name[1] = "";
+
+#define SH_SKF_ACTION    (1u << 0)
+#define SH_SKF_EFFECT    (1u << 1)
+#define SH_SKF_WIDTH     (1u << 2)
+#define SH_SKF_CATEGORY  (1u << 3)
+#define SH_SKF_MP        (1u << 4)
+#define SH_SKF_POWER     (1u << 5)
+#define SH_SKF_HIT       (1u << 6)
+#define SH_SKF_CRIT      (1u << 7)
+#define SH_SKF_RANGE     (1u << 8)
+
+#define SH_SKS_FRAME     (1u << 0)
+#define SH_SKS_MULT      (1u << 1)
+#define SH_SKS_DIR       (1u << 2)
+
+typedef struct {
+    unsigned mask;
+    int has_fx;
+    short frame;
+    short mult;
+    short dir;
+    unsigned short fx;
+} SH_SKILL_SEG_OVERRIDE;
+
+typedef struct {
+    unsigned defined;
+    unsigned built;
+    unsigned char cls;
+    unsigned char skill;
+    unsigned base_mask;
+    unsigned action;
+    unsigned effect;
+    unsigned width;
+    unsigned category;
+    unsigned mp;
+    short power;
+    short hit;
+    unsigned crit;
+    unsigned range;
+    SH_SKILL_SEG_OVERRIDE seg[SH_SKILL_SEG_COUNT];
+    unsigned char clones[SH_SKILL_SEG_COUNT][SH_SKILL_RECORD_SIZE];
+} SH_SKILL_OVERRIDE;
+
+static SH_SKILL_OVERRIDE g_skill_defs[SH_SKILL_MAX];
+static unsigned g_skill_def_count = 0;
+static int g_skill_defs_loaded = 0;
+
 static LONG g_seq = 0;
 static int g_initialized = 0;
 static HMODULE g_exe_base = NULL;
@@ -188,6 +245,8 @@ void *g_frame_resume = NULL;
 void *g_flow_resume = NULL;
 void *g_branch_resume = NULL;
 void *g_bgm_resume = NULL;
+void *g_skill_lookup_resume = NULL;
+void *g_skill_effect_resume = NULL;
 void hp_apply_log(void *unit, int damage);
 void hp_heal_log(void *unit, int amount);
 void mp_heal_log(void *unit, int amount);
@@ -284,6 +343,15 @@ static const unsigned char k_bgm_sig[] = {
 static const unsigned char k_loadsave_sig[] = {
     0x6A, 0xFF, 0x68, 0x29, 0x91, 0x43, 0x00
 };
+static const unsigned char k_get_skill_sig[] = {
+    0x66, 0x8B, 0x81, 0x92, 0x00, 0x00, 0x00
+};
+static const unsigned char k_skill_lookup_base_sig[] = {
+    0x0F, 0xBF, 0x54, 0x24, 0x04, 0x8B, 0xC2, 0x8B
+};
+static const unsigned char k_skill_effect_sig[] = {
+    0x6A, 0xFF, 0x68, 0xFB, 0x95, 0x43, 0x00
+};
 
 typedef void (__attribute__((thiscall)) *PFN_SELECT_SKILL)(void *unit, unsigned short index);
 typedef void *(__attribute__((fastcall)) *PFN_GET_SKILL)(void *unit);
@@ -297,6 +365,8 @@ typedef void (*PFN_BGM_PLAY)(int index, int mode);
 typedef int (*PFN_LOAD_SAVE)(int slot);
 typedef int (__attribute__((thiscall)) *PFN_ITEM_EFFECT)(void *target, void *user,
                                                          short item_id);
+typedef void *(__attribute__((thiscall)) *PFN_SKILL_LOOKUP_BASE)(
+    void *root, short class_id, short skill_index);
 
 static unsigned long next_seq(void)
 {
@@ -391,7 +461,8 @@ static unsigned event_category(const char *event)
     if (!strcmp(event, "input_enqueue") || !strcmp(event, "unit_command"))
         return SH_EV_UI;
     if (!strcmp(event, "unit_move") || !strcmp(event, "unit_skill") ||
-        !strcmp(event, "unit_item"))
+        !strcmp(event, "unit_item") || !strcmp(event, "skill_override") ||
+        !strcmp(event, "skill_effect"))
         return SH_EV_UNIT;
     if (!strcmp(event, "hp_apply") || !strcmp(event, "hp_heal") ||
         !strcmp(event, "mp_heal"))
@@ -758,6 +829,23 @@ static int validate_target(HMODULE exe, char *why, size_t whycap)
         snprintf(why, whycap, "FUN_00402580 signature mismatch");
         return 0;
     }
+    if (g_skills_enabled) {
+        if (memcmp((const unsigned char *)exe + SH_GET_SKILL_RVA,
+                   k_get_skill_sig, sizeof(k_get_skill_sig)) != 0) {
+            snprintf(why, whycap, "FUN_00408a50 signature mismatch");
+            return 0;
+        }
+        if (memcmp((const unsigned char *)exe + SH_SKILL_LOOKUP_BASE_RVA,
+                   k_skill_lookup_base_sig, sizeof(k_skill_lookup_base_sig)) != 0) {
+            snprintf(why, whycap, "FUN_00403020 signature mismatch");
+            return 0;
+        }
+        if (memcmp((const unsigned char *)exe + SH_SKILL_EFFECT_RVA,
+                   k_skill_effect_sig, sizeof(k_skill_effect_sig)) != 0) {
+            snprintf(why, whycap, "FUN_004072e0 signature mismatch");
+            return 0;
+        }
+    }
     return 1;
 }
 
@@ -776,6 +864,8 @@ extern void frame_stub(void);
 extern void flow_stub(void);
 extern void branch_stub(void);
 extern void bgm_stub(void);
+extern void skill_lookup_stub(void);
+extern void skill_effect_stub(void);
 
 static int install_hp_hook(HMODULE exe, char *why, size_t whycap)
 {
@@ -888,6 +978,14 @@ static int install_event_hooks(HMODULE exe, char *why, size_t whycap)
     if (!install_jump(exe, SH_BGM_RVA, "bgm_play",
                       (void *)bgm_stub, 5, &g_bgm_resume,
                       SH_BGM_RESUME_RVA, why, whycap)) return 0;
+    if (g_skills_enabled) {
+        if (!install_jump(exe, SH_GET_SKILL_RVA, "skill_lookup",
+                          (void *)skill_lookup_stub, 7, &g_skill_lookup_resume,
+                          SH_GET_SKILL_RESUME_RVA, why, whycap)) return 0;
+        if (!install_jump(exe, SH_SKILL_EFFECT_RVA, "skill_effect",
+                          (void *)skill_effect_stub, 7, &g_skill_effect_resume,
+                          SH_SKILL_EFFECT_RESUME_RVA, why, whycap)) return 0;
+    }
     return 1;
 }
 
@@ -1056,6 +1154,14 @@ static void load_event_config(void)
         if (!_stricmp(value, "0") || !_stricmp(value, "off") ||
             !_stricmp(value, "false") || !_stricmp(value, "no")) {
             g_flow_f11 = 0;
+        }
+    }
+
+    g_skills_enabled = 0;
+    if (read_ini_value("logic_skills", value, sizeof(value)) && value[0]) {
+        if (_stricmp(value, "0") && _stricmp(value, "off") &&
+            _stricmp(value, "false") && _stricmp(value, "no")) {
+            g_skills_enabled = 1;
         }
     }
 
@@ -1878,6 +1984,359 @@ int bgm_clamp_log(int index)
         return SH_BGM_LAST_INDEX;
     }
     return index;
+}
+
+/* ===================== I-04 skill record override ===================== */
+
+static int skill_parse_long(const char *text, long *out)
+{
+    char *end = NULL;
+    long value;
+
+    if (!text || !out) return 0;
+    value = strtol(text, &end, 0);
+    if (end == text || !end || *end) return 0;
+    *out = value;
+    return 1;
+}
+
+static SH_SKILL_OVERRIDE *skill_find_def(unsigned cls, unsigned index,
+                                         int create)
+{
+    unsigned i;
+
+    for (i = 0; i < g_skill_def_count; ++i) {
+        if (g_skill_defs[i].defined &&
+            g_skill_defs[i].cls == cls &&
+            g_skill_defs[i].skill == index) {
+            return &g_skill_defs[i];
+        }
+    }
+    if (!create || g_skill_def_count >= SH_SKILL_MAX) return NULL;
+    memset(&g_skill_defs[g_skill_def_count], 0,
+           sizeof(g_skill_defs[g_skill_def_count]));
+    g_skill_defs[g_skill_def_count].defined = 1;
+    g_skill_defs[g_skill_def_count].cls = (unsigned char)cls;
+    g_skill_defs[g_skill_def_count].skill = (unsigned char)index;
+    ++g_skill_def_count;
+    return &g_skill_defs[g_skill_def_count - 1];
+}
+
+static int skill_apply_base_field(SH_SKILL_OVERRIDE *d, const char *key,
+                                  long value)
+{
+    if (!_stricmp(key, "action")) {
+        if (value < 0 || value > 31) return 0;
+        d->action = (unsigned)value;
+        d->base_mask |= SH_SKF_ACTION;
+        return 1;
+    }
+    if (!_stricmp(key, "effect") || !_stricmp(key, "fx")) {
+        if (value < 0 || value > 60) return 0;
+        d->effect = (unsigned)value;
+        d->base_mask |= SH_SKF_EFFECT;
+        return 1;
+    }
+    if (!_stricmp(key, "width")) {
+        if (value < 0 || value > 127) return 0;
+        d->width = (unsigned)value;
+        d->base_mask |= SH_SKF_WIDTH;
+        return 1;
+    }
+    if (!_stricmp(key, "category") || !_stricmp(key, "cat")) {
+        if (value < 0 || value > 11) return 0;
+        d->category = (unsigned)value;
+        d->base_mask |= SH_SKF_CATEGORY;
+        return 1;
+    }
+    if (!_stricmp(key, "mp")) {
+        if (value < 0 || value > 65535) return 0;
+        d->mp = (unsigned)value;
+        d->base_mask |= SH_SKF_MP;
+        return 1;
+    }
+    if (!_stricmp(key, "power")) {
+        if (value < -1000 || value > 1000) return 0;
+        d->power = (short)value;
+        d->base_mask |= SH_SKF_POWER;
+        return 1;
+    }
+    if (!_stricmp(key, "hit")) {
+        if (value < -100 || value > 100) return 0;
+        d->hit = (short)value;
+        d->base_mask |= SH_SKF_HIT;
+        return 1;
+    }
+    if (!_stricmp(key, "crit")) {
+        if (value < 0 || value > 100) return 0;
+        d->crit = (unsigned)value;
+        d->base_mask |= SH_SKF_CRIT;
+        return 1;
+    }
+    if (!_stricmp(key, "range") || !_stricmp(key, "reach")) {
+        if (value < 0 || value > 127) return 0;
+        d->range = (unsigned)value;
+        d->base_mask |= SH_SKF_RANGE;
+        return 1;
+    }
+    return 0;
+}
+
+static int skill_apply_seg_field(SH_SKILL_SEG_OVERRIDE *s, const char *key,
+                                 long value)
+{
+    if (!_stricmp(key, "frame")) {
+        if (value < 0 || value > 1023) return 0;
+        s->frame = (short)value;
+        s->mask |= SH_SKS_FRAME;
+        return 1;
+    }
+    if (!_stricmp(key, "mult") || !_stricmp(key, "multiplier")) {
+        if (value < 0 || value > 1000) return 0;
+        s->mult = (short)value;
+        s->mask |= SH_SKS_MULT;
+        return 1;
+    }
+    if (!_stricmp(key, "dir") || !_stricmp(key, "direction")) {
+        if (value < 0 || value > 3) return 0;
+        s->dir = (short)value;
+        s->mask |= SH_SKS_DIR;
+        return 1;
+    }
+    if (!_stricmp(key, "fx") || !_stricmp(key, "effect")) {
+        if (value < 0 || value > 60) return 0;
+        s->fx = (unsigned short)value;
+        s->has_fx = 1;
+        return 1;
+    }
+    return 0;
+}
+
+/* Read bin\logic-skills.txt:
+ *   skill <class> <index> [action=N] [effect=N] [width=N] [category=N]
+ *                         [mp=N] [power=N] [hit=N] [crit=N] [range=N]
+ *   seg   <class> <index> <0..4> [frame=N] [mult=N] [dir=N] [fx=N]
+ * The file is parsed once at hook init.  Clones are built lazily because the
+ * game's HUMAN.HUM tables are not loaded yet at init. */
+static void load_skill_defs(void)
+{
+    wchar_t path[MAX_PATH];
+    FILE *f;
+    char line[512];
+    int first = 1, opened = 0;
+    unsigned errors = 0;
+
+    g_skill_defs_loaded = 1;
+    g_skill_def_count = 0;
+    memset(g_skill_defs, 0, sizeof(g_skill_defs));
+    if (!g_skills_enabled || !g_bin_dir[0]) return;
+    if (wcslen(g_bin_dir) + wcslen(SH_SKILL_FILE_NAME) + 2 >
+        (size_t)MAX_PATH)
+        return;
+    lstrcpyW(path, g_bin_dir);
+    lstrcatW(path, L"\\");
+    lstrcatW(path, SH_SKILL_FILE_NAME);
+    f = _wfopen(path, L"rb");
+    if (f) opened = 1;
+    if (f) {
+        while (fgets(line, sizeof(line), f)) {
+            char *p = line;
+            char *cmd, *tok;
+            char key[SH_FLOW_VAR_NAME];
+            char value[SH_FLOW_VAR_VALUE];
+            long cls, index, seg = -1, num;
+            SH_SKILL_OVERRIDE *d;
+
+            if (first) {
+                if ((unsigned char)p[0] == 0xEF &&
+                    (unsigned char)p[1] == 0xBB &&
+                    (unsigned char)p[2] == 0xBF) p += 3;
+                first = 0;
+            }
+            while (*p == ' ' || *p == '\t') ++p;
+            if (*p == 0 || *p == '\r' || *p == '\n' ||
+                *p == '#' || *p == ';') continue;
+            cmd = strtok(p, " \t\r\n");
+            if (!cmd) continue;
+            if (_stricmp(cmd, "skill") == 0) {
+                tok = strtok(NULL, " \t\r\n");
+                if (!tok || !skill_parse_long(tok, &cls) ||
+                    cls < 0 || cls > 71) { errors++; continue; }
+                tok = strtok(NULL, " \t\r\n");
+                if (!tok || !skill_parse_long(tok, &index) ||
+                    index < 0 || index > 255) { errors++; continue; }
+                d = skill_find_def((unsigned)cls, (unsigned)index, 1);
+                if (!d) { errors++; continue; }
+                while ((tok = strtok(NULL, " \t\r\n")) != NULL) {
+                    if (tok[0] == '#' || tok[0] == ';') break;
+                    if (!parse_flow_kv(tok, key, sizeof(key), value,
+                                       sizeof(value)) ||
+                        !skill_parse_long(value, &num)) {
+                        errors++;
+                        continue;
+                    }
+                    if (!skill_apply_base_field(d, key, num)) errors++;
+                }
+            } else if (_stricmp(cmd, "seg") == 0) {
+                tok = strtok(NULL, " \t\r\n");
+                if (!tok || !skill_parse_long(tok, &cls) ||
+                    cls < 0 || cls > 71) { errors++; continue; }
+                tok = strtok(NULL, " \t\r\n");
+                if (!tok || !skill_parse_long(tok, &index) ||
+                    index < 0 || index > 255) { errors++; continue; }
+                tok = strtok(NULL, " \t\r\n");
+                if (!tok || !skill_parse_long(tok, &seg) ||
+                    seg < 0 || seg >= (long)SH_SKILL_SEG_COUNT) {
+                    errors++;
+                    continue;
+                }
+                d = skill_find_def((unsigned)cls, (unsigned)index, 1);
+                if (!d) { errors++; continue; }
+                while ((tok = strtok(NULL, " \t\r\n")) != NULL) {
+                    if (tok[0] == '#' || tok[0] == ';') break;
+                    if (!parse_flow_kv(tok, key, sizeof(key), value,
+                                       sizeof(value)) ||
+                        !skill_parse_long(value, &num)) {
+                        errors++;
+                        continue;
+                    }
+                    if (!skill_apply_seg_field(&d->seg[seg], key, num))
+                        errors++;
+                }
+            } else {
+                errors++;
+            }
+        }
+        fclose(f);
+    }
+    {
+        char detail[128];
+        snprintf(detail, sizeof(detail),
+                 "\"opened\":%d,\"defs\":%u,\"errors\":%u",
+                 opened, g_skill_def_count, errors);
+        log_json_event("skill_file", detail);
+    }
+}
+
+static void *skill_lookup_original_record(void *unit)
+{
+    PFN_SKILL_LOOKUP_BASE fn;
+    unsigned cls, index;
+
+    if (!g_exe_base || !unit || IsBadReadPtr(unit, 0x94)) return NULL;
+    cls = read_u16(unit, 0x24);
+    index = read_u16(unit, 0x92);
+    if (cls >= 72) return NULL;
+    fn = (PFN_SKILL_LOOKUP_BASE)((unsigned char *)g_exe_base +
+                                 SH_SKILL_LOOKUP_BASE_RVA);
+    return fn((void *)((unsigned char *)g_exe_base + SH_HUMAN_ROOT_RVA),
+              (short)cls, (short)index);
+}
+
+static int build_skill_def(SH_SKILL_OVERRIDE *d, void *unit)
+{
+    unsigned char *orig;
+    unsigned char *base;
+    unsigned i;
+
+    orig = (unsigned char *)skill_lookup_original_record(unit);
+    if (!orig || IsBadReadPtr(orig, SH_SKILL_RECORD_SIZE)) return 0;
+    base = d->clones[0];
+    memcpy(base, orig, SH_SKILL_RECORD_SIZE);
+    if (d->base_mask & SH_SKF_ACTION) write_u16(base, 0x03, d->action);
+    if (d->base_mask & SH_SKF_EFFECT) write_u16(base, 0x06, d->effect);
+    if (d->base_mask & SH_SKF_WIDTH) base[0x10] = (unsigned char)d->width;
+    if (d->base_mask & SH_SKF_CATEGORY)
+        base[0x02] = (unsigned char)d->category;
+    if (d->base_mask & SH_SKF_MP) write_u16(base, 0x12, d->mp);
+    if (d->base_mask & SH_SKF_POWER)
+        write_u16(base, 0x08, (unsigned)(unsigned short)d->power);
+    if (d->base_mask & SH_SKF_HIT)
+        write_u16(base, 0x14, (unsigned)(unsigned short)d->hit);
+    if (d->base_mask & SH_SKF_CRIT) write_u16(base, 0x16, d->crit);
+    if (d->base_mask & SH_SKF_RANGE)
+        base[0x0D] = (unsigned char)d->range;
+    for (i = 0; i < SH_SKILL_SEG_COUNT; ++i) {
+        unsigned off = 0x1C + i * 6;
+        if (d->seg[i].mask & SH_SKS_FRAME)
+            write_u16(base, off, (unsigned)(unsigned short)d->seg[i].frame);
+        if (d->seg[i].mask & SH_SKS_MULT)
+            write_u16(base, off + 2, (unsigned)(unsigned short)d->seg[i].mult);
+        if (d->seg[i].mask & SH_SKS_DIR)
+            write_u16(base, off + 4, (unsigned)(unsigned short)d->seg[i].dir);
+    }
+    for (i = 1; i < SH_SKILL_SEG_COUNT; ++i)
+        memcpy(d->clones[i], base, SH_SKILL_RECORD_SIZE);
+    for (i = 0; i < SH_SKILL_SEG_COUNT; ++i) {
+        if (d->seg[i].has_fx)
+            write_u16(d->clones[i], 0x06, d->seg[i].fx);
+    }
+    d->built = 1;
+    return 1;
+}
+
+/* Replaces FUN_00408A50; called from the hp_hook.S entry stub. */
+void *skill_lookup_override(void *unit)
+{
+    static void *last_unit = NULL;
+    static unsigned last_cls = 0, last_index = 0, last_seg = 0;
+    void *orig;
+    unsigned cls, index, seg;
+    SH_SKILL_OVERRIDE *d;
+    unsigned char *clone;
+
+    if (!g_exe_base) return NULL;
+    orig = skill_lookup_original_record(unit);
+    if (!orig) return NULL;
+    if (!g_skills_enabled) return orig;
+    if (!g_skill_defs_loaded) load_skill_defs();
+    cls = read_u16(unit, 0x24);
+    index = read_u16(unit, 0x92);
+    d = skill_find_def(cls, index, 0);
+    if (!d) return orig;
+    if (!d->built && !build_skill_def(d, unit)) return orig;
+    seg = read_u16(unit, 0x90);
+    if (seg >= SH_SKILL_SEG_COUNT) seg = 0;
+    clone = d->clones[seg];
+    if (unit != last_unit || cls != last_cls || index != last_index ||
+        seg != last_seg) {
+        char detail[256];
+        snprintf(detail, sizeof(detail),
+                 "\"class_id\":%u,\"skill\":%u,\"segment\":%u,"
+                 "\"effect\":%u,\"action\":%u,\"width\":%u,\"frame\":%d",
+                 cls, index, seg, read_u16(clone, 0x06),
+                 read_u16(clone, 0x03), read_u8(clone, 0x10),
+                 read_i16(unit, 0x08));
+        log_json_event("skill_override", detail);
+        last_unit = unit;
+        last_cls = cls;
+        last_index = index;
+        last_seg = seg;
+    }
+    return clone;
+}
+
+/* Called from the FUN_004072e0 entry stub after the segment lookup has
+ * already happened.  Only custom skills are logged. */
+void skill_effect_log(void *unit, int mult)
+{
+    unsigned cls, index, seg;
+    void *record;
+    char detail[256];
+
+    if (!g_skills_enabled || !unit || IsBadReadPtr(unit, 0x94)) return;
+    cls = read_u16(unit, 0x24);
+    index = read_u16(unit, 0x92);
+    if (!skill_find_def(cls, index, 0)) return;
+    record = skill_lookup_override(unit);
+    seg = read_u16(unit, 0x90);
+    if (seg >= SH_SKILL_SEG_COUNT) seg = 0;
+    snprintf(detail, sizeof(detail),
+             "\"class_id\":%u,\"skill\":%u,\"segment\":%u,"
+             "\"effect\":%u,\"mult\":%d,\"frame\":%d",
+             cls, index, seg, record ? read_u16(record, 0x06) : 0,
+             mult, read_i16(unit, 0x08));
+    log_json_event("skill_effect", detail);
 }
 
 void unit_command_log(void *unit, int command_id)
@@ -3943,6 +4402,7 @@ __declspec(dllexport) int __cdecl ShuiHuHook_Init(void)
     load_event_config();
 
     log_json_event("session_start", NULL);
+    load_skill_defs();
 
     why[0] = 0;
     exe = GetModuleHandleW(NULL);
@@ -3964,7 +4424,7 @@ __declspec(dllexport) int __cdecl ShuiHuHook_Init(void)
     g_initialized = 1;
     resolve_shim_api();
     {
-        char installed[1024];
+        char installed[2048];
         snprintf(installed, sizeof(installed),
                  "\"hook\":\"hp_apply\",\"site\":\"0x404C80\",\"resume\":\"0x404C86\","
                  "\"i01\":\"hp_apply+hp_heal+mp_heal+input_enqueue+unit_command+"
@@ -3973,9 +4433,11 @@ __declspec(dllexport) int __cdecl ShuiHuHook_Init(void)
                  "\"i02\":\"line-commands+wait+select+button+ring+f11+useitem+teleport+shop-buttons+menu+config+ui+flowset+loadsave\","
                  "\"i03\":\"flow-next+level-table+branch+bgm-clamp+flow-cond\",\"flow_enabled\":%d,"
                  "\"flow_f11\":%d,"
+                 "\"i04\":\"skill-override\",\"skill_enabled\":%d,\"skill_defs\":%u,"
                  "\"level_overrides\":%d,\"level_limit\":%d,\"level_expanded\":%d",
                  g_event_mask, (unsigned long)(g_log_limit / 1024u),
-                 g_action_checks, g_flow_enabled, g_flow_f11, g_level_override_count,
+                 g_action_checks, g_flow_enabled, g_flow_f11, g_skills_enabled,
+                 g_skill_def_count, g_level_override_count,
                  g_level_limit, g_level_expanded);
         log_json_event("hook_installed", installed);
     }

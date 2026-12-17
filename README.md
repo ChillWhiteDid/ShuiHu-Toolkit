@@ -15,6 +15,7 @@
 - [`doc/shim/BGM与F11验收证据.md`](doc/shim/BGM与F11验收证据.md)——BGM / F11 的完整取证记录
 - [`doc/shim/逻辑层调试接口.md`](doc/shim/逻辑层调试接口.md)——逻辑层开关、测试命令与 JSONL 日志（I-01 / I-02；含指令环 7 按钮、F11、店铺/系统菜单别名、I-03 流程表/条件规则/关卡表/扩表/分支映射/读档入口）
 - [`doc/shim/逻辑层关卡包格式.md`](doc/shim/逻辑层关卡包格式.md)——I-03 自定义关卡包（JSON manifest → 关卡文件/流程表/分支表）格式与转换器
+- [`doc/shim/逻辑层技能覆盖格式.md`](doc/shim/逻辑层技能覆盖格式.md)——I-04 技能记录覆盖最小原型（`logic-skills.txt` 字段、逐段特效、事件与边界）
 - [`doc/shim/发布流程.md`](doc/shim/发布流程.md)——打 tag / 打包 / 发 Release 的操作手册（附录含**发版记录**表）
 - [`doc/editor/使用说明.md`](doc/editor/使用说明.md)——**数据编辑器**面向使用者：页面与 PAB 脚本编辑怎么用、备份与恢复、注意事项
 - [`doc/editor/开发说明.md`](doc/editor/开发说明.md)——编辑器实现约定：目录、构建、自检、CLI 表面、页面契约
@@ -224,12 +225,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\logic-flow-e2e.ps1 -F1
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\logic-flow-e2e.ps1 -CustomLevel -LoadSave  # I-03：读档 save1（u16@13/@21=2）加载 insert1
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\logic-flow-e2e.ps1 -Expand -LoadSave      # I-03：读档 save1（u16@13/@21=76）经扩表加载 insert1
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\logic-levelpack-selftest.ps1    # I-03 关卡包转换器离线回归（模板复制/PAB头/条件映射/冲突/DryRun）
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\logic-skill-e2e.ps1             # I-04：class=1/skill=1 自定义动作/宽度与两段不同特效
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\uninstall.ps1                        # 卸载（还原系统 ddraw）
 ```
 
 > 测试脚本默认用**真实右键跳过片头**（`tools\intro-skip.ps1`，~20s 到标题、输入正常）；加 `-FullIntro` 回到自然片头。
 > `tools\autoplay-test.ps1` **已知失效**（PostMessage 点击链路自 `mouse_inject=0` 起不生效，待重写）；第一关证据以 `out\shots\level1-loaded.png` 为准。
-> `tools\logic-e2e.ps1`、`tools\logic-ext-e2e.ps1`、`tools\logic-menu-e2e.ps1` 与 `tools\logic-flow-e2e.ps1` 走逻辑层（`shim.ini logic=1`，临时改写并在结束时按原字节恢复），启动自己的游戏进程并在结束时关闭。
+> `tools\logic-e2e.ps1`、`tools\logic-ext-e2e.ps1`、`tools\logic-menu-e2e.ps1`、`tools\logic-flow-e2e.ps1` 与 `tools\logic-skill-e2e.ps1` 走逻辑层（`shim.ini logic=1`，临时改写并在结束时按原字节恢复），启动自己的游戏进程并在结束时关闭。
 
 验收证据：`doc\shim\BGM与F11验收证据.md`（BGM / F11 的实测记录）与 `out\shots\`（15 张关键截图）。
 
@@ -302,6 +304,7 @@ ShuiHu-Toolkit\
 │  ├─ logic-ext-e2e.ps1            I-01/I-02 扩展端到端：胜利 / scene=4 / F11 / 城镇菜单
 │  ├─ logic-menu-e2e.ps1            I-01/I-02 全店铺/系统菜单与存读档列表端到端测试
 │  ├─ logic-flow-e2e.ps1            I-03 流程表/条件规则/空槽新关/127 槽扩表/分支映射/读档入口端到端（N01 / 插入关卡 / N-ADD01）
+│  ├─ logic-skill-e2e.ps1           I-04 技能记录覆盖最小原型（动作/宽度/两段特效与回退）
 │  ├─ logic-levelpack.ps1           I-03 自定义关卡包 JSON → 关卡文件 + 流程/分支映射
 │  ├─ logic-levelpack-selftest.ps1  关卡包转换器离线回归（字节复制/PAB头/冲突/DryRun）
 │  ├─ autoplay-test.ps1            全自动流程验收（⚠ 点击链路失效，待重写）
