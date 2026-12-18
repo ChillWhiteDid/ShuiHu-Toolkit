@@ -8,7 +8,8 @@ using ShuiHuEdit.Core;
 namespace ShuiHuEdit.App.Views.Dialogs
 {
     /// <summary>
-    /// 「整条导入」对话框（复刻旧版技能表同功能）：选源职业 + 源技能，把其 58 B 子项整条覆盖到目标技能。
+    /// 「加载整条技能」对话框（原「整条导入」）：按职业筛选或搜索全部具体技能记录（职业 + 技能下标），
+    /// 把选中的一条 58 B 子项整条覆盖到目标技能。
     ///
     /// <para>本窗只负责选源与预览；真正写入由 <c>SkillTreeViewModel.ImportFrom</c> 调
     /// <see cref="ShHuman.SkillCopy"/> 完成（在同一份内存职业表上操作）。</para>
@@ -16,9 +17,8 @@ namespace ShuiHuEdit.App.Views.Dialogs
     public partial class SkillImportWindow : Window
     {
         private readonly ShHuman _human;
-        private readonly int _targetCls;
-        private readonly int _targetIndex;
-        private List<SkillPickRow> _rows = new List<SkillPickRow>();
+        private readonly List<SkillPickRow> _allRows = new List<SkillPickRow>();
+        private int _classFilter = -1;
 
         /// <summary>供 XAML 设计器使用。</summary>
         public SkillImportWindow()
@@ -35,67 +35,127 @@ namespace ShuiHuEdit.App.Views.Dialogs
         {
             if (human == null) throw new ArgumentNullException("human");
             _human = human;
-            _targetCls = targetCls;
-            _targetIndex = targetIndex;
 
-            TxtTarget.Text = "目标技能：" + (targetInfo ?? "（无）") +
-                             "\r\n来源：选择一个职业的技能后点「导入（覆盖目标）」——目标技能的整条 58 B 会被源技能覆盖。";
+            BuildAllRows();
+            string targetWhere = targetCls >= 0 && targetIndex >= 0
+                ? "（职业 " + targetCls.ToString(CultureInfo.InvariantCulture) +
+                  " · 第 " + (targetIndex + 1).ToString(CultureInfo.InvariantCulture) + " 条）"
+                : string.Empty;
+            TxtTarget.Text = "目标技能" + targetWhere + "：" + (targetInfo ?? "（无）") +
+                             "\r\n来源：共 " + _allRows.Count +
+                             " 条具体技能记录（职业 + 技能下标）；可筛选职业或搜索技能名 / SID / 职业，选中一条先看预览，再点「导入（覆盖目标）」。" +
+                             "同一技能号可能有多条不同数据，因此这里不按 SID 自动加载。";
             BuildClassList();
+            ApplyFilter();
         }
 
         /// <summary>用户选择的源职业 id（未选为 -1）。</summary>
-        public int SourceClass { get; private set; }
+        public int SourceClass { get; private set; } = -1;
 
         /// <summary>用户选择的源技能下标（未选为 -1）。</summary>
-        public int SourceSkillIndex { get; private set; }
+        public int SourceSkillIndex { get; private set; } = -1;
 
         // ---------------------------------------------------------------- 构建
 
-        private void BuildClassList()
+        /// <summary>构建全部职业的全部技能记录（具体来源 = 职业 + 技能下标）。</summary>
+        private void BuildAllRows()
         {
-            var items = new List<ClassPickRow>();
+            _allRows.Clear();
             for (int cls = 0; cls < _human.Count; cls++)
             {
+                int n = _human.SkillCount(cls);
+                if (n > ShHuman.SkillMax) n = ShHuman.SkillMax;
+                for (int i = 0; i < n; i++)
+                {
+                    int sid = _human.SkillSid(cls, i);
+                    int lv = _human.SkillLevel(cls, i);
+                    int cat = _human.SkillCat(cls, i);
+                    int pw = _human.SkillPower(cls, i);
+                    int hidden = _human.SkillHidden(cls, i);
+                    string display = string.Format(CultureInfo.InvariantCulture,
+                        "{0:D2} {1} · 技能 {2:D2} · Lv{3} · {4}{5}",
+                        cls, NamesData.CharName(cls), i + 1, lv, NamesData.SkillName(sid),
+                        hidden != 0 ? " · 隐" : "");
+                    string detail = string.Format(CultureInfo.InvariantCulture,
+                        "SID {0} · 类别 {1} · 威力 {2}", sid, cat, pw);
+                    _allRows.Add(new SkillPickRow
+                    {
+                        Cls = cls,
+                        Index = i,
+                        Sid = sid,
+                        Display = display,
+                        Detail = detail,
+                        SearchKey = string.Format(CultureInfo.InvariantCulture,
+                            "职业{0} {1} 技能{2} {3} SID{4} {5} {6}",
+                            cls, NamesData.CharName(cls), i + 1, NamesData.SkillName(sid),
+                            sid, display, detail)
+                    });
+                }
+            }
+        }
+
+        private void BuildClassList()
+        {
+            var items = new List<ClassPickRow>
+            {
+                new ClassPickRow
+                {
+                    Cls = -1,
+                    Display = string.Format(CultureInfo.InvariantCulture,
+                        "全部职业（{0} 条技能）", _allRows.Count)
+                }
+            };
+            for (int cls = 0; cls < _human.Count; cls++)
+            {
+                int n = _human.SkillCount(cls);
+                if (n > ShHuman.SkillMax) n = ShHuman.SkillMax;
                 items.Add(new ClassPickRow
                 {
                     Cls = cls,
-                    Display = string.Format("{0:D2}  {1}（{2} 条技能）",
-                        cls, NamesData.CharName(cls), _human.SkillCount(cls))
+                    Display = string.Format(CultureInfo.InvariantCulture,
+                        "{0:D2}  {1}（{2} 条技能）",
+                        cls, NamesData.CharName(cls), n)
                 });
             }
             CmbClass.ItemsSource = items;
-            if (items.Count > 0)
-            {
-                int sel = _targetCls >= 0 && _targetCls < items.Count ? _targetCls : 0;
-                CmbClass.SelectedIndex = sel;
-                LoadSkills(sel);
-            }
-            SourceClass = _targetCls >= 0 && _targetCls < items.Count ? _targetCls : -1;
+            CmbClass.SelectedIndex = 0;
         }
 
-        private void LoadSkills(int cls)
+        /// <summary>按当前职业筛选和搜索词重建可见来源列表。</summary>
+        private void ApplyFilter()
         {
-            _rows = new List<SkillPickRow>();
-            int n = cls < 0 ? 0 : _human.SkillCount(cls);
-            if (n > ShHuman.SkillMax) n = ShHuman.SkillMax;
-            for (int i = 0; i < n; i++)
+            string query = SearchBox.Text ?? string.Empty;
+            string[] terms = query.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+            var filtered = new List<SkillPickRow>();
+            for (int r = 0; r < _allRows.Count; r++)
             {
-                int sid = _human.SkillSid(cls, i);
-                int lv = _human.SkillLevel(cls, i);
-                int pw = _human.SkillPower(cls, i);
-                int hidden = _human.SkillHidden(cls, i);
-                _rows.Add(new SkillPickRow
+                SkillPickRow row = _allRows[r];
+                if (_classFilter >= 0 && row.Cls != _classFilter) continue;
+                bool matched = true;
+                for (int t = 0; t < terms.Length; t++)
                 {
-                    Index = i,
-                    Display = string.Format("{0:D2} · Lv{1} · {2} · 威力{3}{4}",
-                        i + 1, lv, NamesData.SkillName(sid), pw, hidden != 0 ? " 【隐】" : "")
-                });
+                    if (row.SearchKey.IndexOf(terms[t], StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                    matched = false;
+                    break;
+                }
+                if (matched) filtered.Add(row);
             }
-            LstSkill.ItemsSource = _rows;
-            SourceClass = cls;
-            SourceSkillIndex = -1;
-            if (_rows.Count > 0) LstSkill.SelectedIndex = 0;
-            else TxtPreview.Text = "该职业没有技能子项。";
+
+            LstSkill.ItemsSource = filtered;
+            TxtCount.Text = "显示 " + filtered.Count.ToString(CultureInfo.InvariantCulture) + " / " +
+                            _allRows.Count.ToString(CultureInfo.InvariantCulture) + " 条具体记录";
+            if (filtered.Count == 0)
+            {
+                SourceClass = -1;
+                SourceSkillIndex = -1;
+                LstSkill.SelectedIndex = -1;
+                TxtPreview.Text = "没有匹配的来源记录。可清空搜索或改选职业。";
+            }
+            else
+            {
+                LstSkill.SelectedIndex = -1;
+                LstSkill.SelectedIndex = 0;
+            }
         }
 
         // ---------------------------------------------------------------- 事件
@@ -103,8 +163,13 @@ namespace ShuiHuEdit.App.Views.Dialogs
         private void OnClassChanged(object sender, SelectionChangedEventArgs e)
         {
             var item = CmbClass.SelectedItem as ClassPickRow;
-            if (item == null) return;
-            LoadSkills(item.Cls);
+            _classFilter = item == null ? -1 : item.Cls;
+            ApplyFilter();
+        }
+
+        private void OnSearchChanged(object sender, TextChangedEventArgs e)
+        {
+            ApplyFilter();
         }
 
         private void OnSkillChanged(object sender, SelectionChangedEventArgs e)
@@ -112,12 +177,16 @@ namespace ShuiHuEdit.App.Views.Dialogs
             var row = LstSkill.SelectedItem as SkillPickRow;
             if (row == null)
             {
+                SourceClass = -1;
                 SourceSkillIndex = -1;
-                TxtPreview.Text = string.Empty;
+                TxtPreview.Text = _allRows.Count == 0
+                    ? "没有来源记录。"
+                    : "请选择一条来源记录查看 58 B 预览。";
                 return;
             }
+            SourceClass = row.Cls;
             SourceSkillIndex = row.Index;
-            TxtPreview.Text = BuildPreview(SourceClass, row.Index);
+            TxtPreview.Text = BuildPreview(row.Cls, row.Index);
         }
 
         /// <summary>预览：源技能 58 B 里可读字段的摘要（与技能树窗字段一致）。</summary>
@@ -133,7 +202,7 @@ namespace ShuiHuEdit.App.Views.Dialogs
             sb.AppendLine("气力消耗     : " + _human.SkillCost(cls, i));
             sb.AppendLine("威力         : " + _human.SkillPower(cls, i));
             sb.AppendLine("命中 / 暴击  : " + _human.SkillHit(cls, i) + " / " + _human.SkillCrit(cls, i));
-            sb.AppendLine("射程 / 最小射程 : " + _human.SkillRange(cls, i) + " / " + _human.SkillMinReach(cls, i));
+            sb.AppendLine("射程 / 最小射程 : " + _human.SkillReach(cls, i) + " / " + _human.SkillMinReach(cls, i));
             sb.AppendLine("范围半径     : " + _human.SkillRange(cls, i));
             sb.AppendLine("特效号 / SE  : " + _human.SkillAoe(cls, i));
             sb.AppendLine("动作块       : " + _human.SkillAction(cls, i));
@@ -155,12 +224,13 @@ namespace ShuiHuEdit.App.Views.Dialogs
         private void OnImportClick(object sender, RoutedEventArgs e)
         {
             var row = LstSkill.SelectedItem as SkillPickRow;
-            if (row == null || SourceClass < 0)
+            if (row == null || row.Cls < 0 || row.Index < 0)
             {
-                MessageBox.Show("请先选择源职业和源技能。", "ShuiHuEdit — 整条导入",
+                MessageBox.Show("请先选择一条来源技能记录。", "ShuiHuEdit — 加载整条技能",
                     MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
+            SourceClass = row.Cls;
             SourceSkillIndex = row.Index;
             DialogResult = true;
         }
@@ -182,8 +252,12 @@ namespace ShuiHuEdit.App.Views.Dialogs
         /// <summary>源技能列表项。</summary>
         public sealed class SkillPickRow
         {
+            public int Cls { get; set; }
             public int Index { get; set; }
+            public int Sid { get; set; }
             public string Display { get; set; }
+            public string Detail { get; set; }
+            public string SearchKey { get; set; }
         }
     }
 }

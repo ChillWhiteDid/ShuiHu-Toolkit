@@ -95,7 +95,7 @@ namespace ShuiHuEdit.App.ViewModels.Human
         }
     }
 
-    /// <summary>段表一行（4 段 × {触发帧, 倍率%, 方向}）；空段（全 0）在界面上标注「不触发」。</summary>
+    /// <summary>段表一行（5 段 × {触发帧, 倍率%, 方向}）；空段（全 0）在界面上标注「不触发」。</summary>
     public sealed class SegmentRowViewModel : ObservableObject
     {
         public SegmentRowViewModel(int seg, FieldEditor frame, FieldEditor rate, FieldEditor dir)
@@ -118,10 +118,10 @@ namespace ShuiHuEdit.App.ViewModels.Human
         /// <summary>触发帧（+0x1C + seg*6 + 0）。</summary>
         public FieldEditor Frame { get; private set; }
 
-        /// <summary>倍率%（+0x1C + seg*6 + 2），0 = 该段不触发。</summary>
+        /// <summary>倍率%（+0x1C + seg*6 + 2）；0 = 命中但不结算伤害。</summary>
         public FieldEditor Rate { get; private set; }
 
-        /// <summary>方向偏移（+0x1C + seg*6 + 4），数据 0..3。</summary>
+        /// <summary>方向（+0x1C + seg*6 + 4），数据 0..3；0 = 瞄准格，非 0 = 朝向增量。</summary>
         public FieldEditor Dir { get; private set; }
 
         /// <summary>空段提示。</summary>
@@ -129,15 +129,20 @@ namespace ShuiHuEdit.App.ViewModels.Human
         {
             get
             {
+                if (Frame.Value > Frame.Max) return "超出动作帧（≤" + Frame.Max + "）";
                 if (Frame.Value == 0 && Rate.Value == 0) return "不触发（0/0）";
                 return string.Empty;
             }
         }
 
+        /// <summary>当前触发帧是否超过动作帧数上限。</summary>
+        public bool IsOutOfRange { get { return Frame.Value > Frame.Max; } }
+
         /// <summary>编辑后刷新备注。</summary>
         public void RefreshNote()
         {
             RaisePropertyChanged("Note");
+            RaisePropertyChanged("IsOutOfRange");
         }
     }
 
@@ -163,11 +168,11 @@ namespace ShuiHuEdit.App.ViewModels.Human
         private int _selectedIndex = -1;
         private string _overlayBaseWarningText = string.Empty;
         private string _resourceSelectionHint = string.Empty;
-        private FieldEditor _focusedField;
-        private FieldEditor _hoveredField;
+        private readonly FieldHelpController _fieldHelp = new FieldHelpController();
         private string _contextHelpTitle = string.Empty;
         private string _contextHelpText = string.Empty;
         private string _powerWarningText = string.Empty;
+        private string _triggerFrameHint = string.Empty;
 
         /// <param name="human">已载入的职业表（子窗直接改它的内存）。</param>
         /// <param name="cls">职业 id（0..71）。</param>
@@ -187,6 +192,7 @@ namespace ShuiHuEdit.App.ViewModels.Human
 
             Skills = new ObservableCollection<SkillEntryViewModel>();
             Fields = new ObservableCollection<FieldEditor>();
+            GridFields = new ObservableCollection<FieldEditor>();
             Segments = new ObservableCollection<SegmentRowViewModel>();
             Slots = new ObservableCollection<SkillSlotViewModel>();
 
@@ -199,6 +205,7 @@ namespace ShuiHuEdit.App.ViewModels.Human
                     delegate(int v) { return ApplyField(field, v); }, def.Tooltip);
             }
             _allEditors[SkillFields.CategoryFieldIndex].WheelSelectionEnabled = true;
+            _allEditors[SkillFields.SidFieldIndex].IsEnabled = false;
 
             for (int i = 0; i < n; i++)
             {
@@ -213,7 +220,18 @@ namespace ShuiHuEdit.App.ViewModels.Human
             SkillsView.SortDescriptions.Add(new SortDescription("Index", ListSortDirection.Ascending));
 
             // 中栏 / 右栏的可见编辑单元
-            for (int k = 0; k < 14; k++) Fields.Add(_allEditors[k]);
+            for (int k = 0; k < 14; k++)
+            {
+                Fields.Add(_allEditors[k]);
+                if (k == SkillFields.SidFieldIndex || k == SkillFields.StatusFieldIndex ||
+                    k == SkillFields.CategoryFieldIndex)
+                    continue;
+                GridFields.Add(_allEditors[k]);
+            }
+            // 首行左侧是只读技能号，右侧是附加状态%；类别回到左列末行（原附加状态%的位置）。
+            int actionPosition = GridFields.IndexOf(_allEditors[SkillFields.ActionFieldIndex]);
+            if (actionPosition < 0) GridFields.Add(_allEditors[SkillFields.CategoryFieldIndex]);
+            else GridFields.Insert(actionPosition, _allEditors[SkillFields.CategoryFieldIndex]);
             for (int seg = 0; seg < 5; seg++)
             {
                 int baseIndex = SkillFields.SegmentStart + seg * 3;
@@ -244,11 +262,26 @@ namespace ShuiHuEdit.App.ViewModels.Human
         /// <summary>左列列表视图：按「学习等级(Lv)」升序，同等级按记录顺序。</summary>
         public ListCollectionView SkillsView { get; private set; }
 
-        /// <summary>中栏的 14 个标量字段编辑单元（2 列 × 7 行）。</summary>
+        /// <summary>14 个标量字段编辑单元（含只读技能号；下标与 SkillFields.All 的标量部分对齐）。</summary>
         public ObservableCollection<FieldEditor> Fields { get; private set; }
 
-        /// <summary>右栏段表 4 行。</summary>
+        /// <summary>
+        /// 显示在 2 列字段网格中的 12 个字段。首行固定为只读技能号与附加状态%；
+        /// 类别位于左列末行（原附加状态%的位置），其余字段保持原两列配对。
+        /// </summary>
+        public ObservableCollection<FieldEditor> GridFields { get; private set; }
+
+        /// <summary>只读的技能号编辑单元（整条技能载入时与其它字段一起更新）。</summary>
+        public FieldEditor SidEditor { get { return _allEditors[SkillFields.SidFieldIndex]; } }
+
+        /// <summary>首行右侧的附加状态%编辑单元。</summary>
+        public FieldEditor StatusEditor { get { return _allEditors[SkillFields.StatusFieldIndex]; } }
+
+        /// <summary>右栏段表 5 行。</summary>
         public ObservableCollection<SegmentRowViewModel> Segments { get; private set; }
+
+        /// <summary>当前动作帧数与触发帧可用范围的界面说明；选中的技能没有动作帧数据时为空。</summary>
+        public string TriggerFrameHint { get { return _triggerFrameHint; } }
 
         /// <summary>记录 +0x1F 起 7 个技能槽（只读）。</summary>
         public ObservableCollection<SkillSlotViewModel> Slots { get; private set; }
@@ -369,7 +402,7 @@ namespace ShuiHuEdit.App.ViewModels.Human
         /// <summary>是否有未落盘的修改（仅本职业）。</summary>
         public bool IsDirty { get { return ChangedCount > 0; } }
 
-        /// <summary>所属职业表（整条导入对话框需要用同一实例读写）。</summary>
+        /// <summary>所属职业表（加载整条技能对话框需要用同一实例读写）。</summary>
         public ShHuman Human { get { return _human; } }
 
         /// <summary>本窗对应的职业 id。</summary>
@@ -379,8 +412,8 @@ namespace ShuiHuEdit.App.ViewModels.Human
         public SkillOverlayWorkspace OverlayWorkspace { get { return _workspace; } }
 
         /// <summary>
-        /// 整条导入：把 <paramref name="srcCls"/> 职业第 <paramref name="srcI"/> 条技能的 58 B
-        /// 整条覆盖到当前选中的技能（复刻旧版技能表的「整条导入」）。只改内存。
+        /// 加载整条技能：把 <paramref name="srcCls"/> 职业第 <paramref name="srcI"/> 条技能的 58 B
+        /// 整条覆盖到当前选中的技能（原「整条导入」）。只改内存。
         /// </summary>
         /// <returns>true = 已覆盖并刷新；false = 未选中技能或参数非法。</returns>
         public bool ImportFrom(int srcCls, int srcI)
@@ -417,14 +450,10 @@ namespace ShuiHuEdit.App.ViewModels.Human
         private void LoadEditorValues()
         {
             bool enabled = _selectedIndex >= 0;
-            if (!enabled)
-            {
-                _focusedField = null;
-                _hoveredField = null;
-            }
+            if (!enabled) _fieldHelp.Reset();
             for (int k = 0; k < SkillFields.Count; k++)
             {
-                _allEditors[k].IsEnabled = enabled;
+                _allEditors[k].IsEnabled = enabled && k != SkillFields.SidFieldIndex;
                 if (!enabled)
                 {
                     _allEditors[k].SetValue(0);
@@ -434,6 +463,7 @@ namespace ShuiHuEdit.App.ViewModels.Human
             }
             for (int s = 0; s < Segments.Count; s++) Segments[s].RefreshNote();
             RefreshResourceChoices();
+            RefreshTriggerFrameLimit();
             RefreshCategoryChoices();
             RefreshOverlayWarning();
             RaisePropertyChanged("CategoryDescription");
@@ -498,9 +528,7 @@ namespace ShuiHuEdit.App.ViewModels.Human
         public void SetFocusedField(FieldEditor field)
         {
             if (field != null && FindBaseFieldIndex(field) < 0) return;
-            if (ReferenceEquals(_focusedField, field)) return;
-            _focusedField = field;
-            if (field != null) _hoveredField = null;
+            if (!_fieldHelp.SetFocused(field)) return;
             RefreshFieldSemantics();
         }
 
@@ -511,8 +539,7 @@ namespace ShuiHuEdit.App.ViewModels.Human
         public void SetHoveredField(FieldEditor field)
         {
             if (field != null && FindBaseFieldIndex(field) < 0) return;
-            if (ReferenceEquals(_hoveredField, field)) return;
-            _hoveredField = field;
+            if (!_fieldHelp.SetHovered(field)) return;
             RefreshFieldSemantics();
         }
 
@@ -593,6 +620,77 @@ namespace ShuiHuEdit.App.ViewModels.Human
             _allEditors[SkillFields.EffectFieldIndex].SetRangeText("原版");
         }
 
+        /// <summary>
+        /// 按当前技能的「动作块」k 取 MAN 四朝向帧数，把五个触发帧字段的上限设为
+        /// 最短片段帧数 − 1（0 仍允许，表示不触发），并刷新段表上方的说明。
+        /// </summary>
+        private void RefreshTriggerFrameLimit()
+        {
+            int limit = 9999;
+            string hint = string.Empty;
+            if (_selectedIndex >= 0)
+            {
+                SkillResourceInventory inv = _workspace != null ? _workspace.Inventory : null;
+                if (inv == null)
+                {
+                    hint = _workspace == null
+                        ? "未找到游戏目录：触发帧暂不按动作帧数限制。"
+                        : "MAN 动作帧清单不可用：触发帧暂不按动作帧数限制。";
+                }
+                else
+                {
+                    int action = CurrentSkillValue(SkillFields.ActionFieldIndex);
+                    ManActionGroupInfo group = null;
+                    IReadOnlyList<ManActionGroupInfo> groups = inv.ActionGroups;
+                    for (int i = 0; i < groups.Count; i++)
+                    {
+                        ManActionGroupInfo g = groups[i];
+                        if (g.ClassIndex != _cls || g.ActionCode != 0 || g.GroupIndex != action) continue;
+                        group = g;
+                        break;
+                    }
+
+                    if (group != null && group.MinFrameCount > 0)
+                    {
+                        limit = Math.Max(0, group.MinFrameCount - 1);
+                        string counts = string.Empty;
+                        for (int f = 0; f < group.FacingFrameCounts.Count; f++)
+                        {
+                            if (f > 0) counts += "/";
+                            counts += group.FacingFrameCounts[f].ToString(CultureInfo.InvariantCulture);
+                        }
+                        if (limit > 0)
+                        {
+                            hint = "当前动作块 k=" + action.ToString(CultureInfo.InvariantCulture) +
+                                   "，四朝向帧数 " + counts + "；触发帧可填 1.." +
+                                   limit.ToString(CultureInfo.InvariantCulture) +
+                                   "（0 = 不触发，须按段递增）。";
+                        }
+                        else
+                        {
+                            hint = "当前动作块 k=" + action.ToString(CultureInfo.InvariantCulture) +
+                                   "，四朝向帧数 " + counts + "；没有可用触发帧（只能填 0）。";
+                        }
+                    }
+                    else if (group != null)
+                    {
+                        hint = "当前动作块 k=" + action.ToString(CultureInfo.InvariantCulture) +
+                               " 的 MAN 帧数无效，触发帧暂不按动作帧数限制。";
+                    }
+                    else
+                    {
+                        hint = "当前动作块 k=" + action.ToString(CultureInfo.InvariantCulture) +
+                               " 未找到 MAN 片段，触发帧暂不按动作帧数限制。";
+                    }
+                }
+            }
+
+            for (int s = 0; s < Segments.Count; s++) Segments[s].Frame.SetLimits(0, limit);
+            _triggerFrameHint = hint;
+            RaisePropertyChanged("TriggerFrameHint");
+            for (int s = 0; s < Segments.Count; s++) Segments[s].RefreshNote();
+        }
+
         /// <summary>基础页动作块/特效号下方的说明（资源清单不可用时提示数值降级）。</summary>
         public string ResourceSelectionHint { get { return _resourceSelectionHint; } }
 
@@ -665,7 +763,7 @@ namespace ShuiHuEdit.App.ViewModels.Human
                 _allEditors[SkillFields.StatusFieldIndex].Badge = SkillFieldGuide.StatusBadge;
                 warning = SkillFieldGuide.PowerWarning(category, power);
 
-                FieldEditor helpField = _hoveredField ?? _focusedField;
+                FieldEditor helpField = _fieldHelp.Active as FieldEditor;
                 int helpIndex = helpField != null ? FindBaseFieldIndex(helpField) : -1;
                 if (helpIndex >= 0)
                 {
@@ -726,6 +824,7 @@ namespace ShuiHuEdit.App.ViewModels.Human
             // 学习等级可能被改 → 重新按 Lv 排序（列表位置会跟着动，选中项靠 Index 保持有效）
             if (SkillsView != null) SkillsView.Refresh();
             for (int s = 0; s < Segments.Count; s++) Segments[s].RefreshNote();
+            RefreshTriggerFrameLimit();
             RaisePropertyChanged("SelectedInfo");
             RaisePropertyChanged("HiddenCount");
             RaisePropertyChanged("HeaderTitle");

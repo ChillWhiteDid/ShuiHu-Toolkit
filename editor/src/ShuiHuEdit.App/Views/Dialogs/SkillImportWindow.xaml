@@ -1,16 +1,17 @@
 <Window x:Class="ShuiHuEdit.App.Views.Dialogs.SkillImportWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="整条导入 — 覆盖目标技能"
-        Width="980" Height="680" MinWidth="900" MinHeight="620"
+        Title="加载整条技能 — 覆盖目标技能"
+        Width="1040" Height="700" MinWidth="960" MinHeight="640"
         Background="{StaticResource Brush.Bg}"
         Foreground="{StaticResource Brush.Text}"
         FontFamily="{StaticResource Font.Ui}" FontSize="{StaticResource Font.Size}"
         UseLayoutRounding="True"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
     <!--
-        整条导入（复刻旧版技能表的「整条导入」）：把源职业某条技能的 58 B 记录整条覆盖到
-        当前职业当前选中的技能上。只改内存（与人物页共用 ShHuman），落盘仍在人物页「写入人物表」。
+        加载整条技能（原「整条导入」）：从全部职业的具体技能记录中选择一条，
+        把它的 58 B 记录整条覆盖到当前职业当前选中的技能上。只改内存（与人物页共用 ShHuman），
+        落盘仍在人物页「写入人物表」。
         只使用主题资源键。
     -->
     <Grid Margin="14">
@@ -22,14 +23,14 @@
 
         <!-- 标题 + 目标 -->
         <StackPanel Grid.Row="0" Margin="2,0,2,10">
-            <TextBlock Text="整条导入（源技能 → 目标技能）" FontSize="15" FontWeight="SemiBold" />
+            <TextBlock Text="加载整条技能（全部具体来源 → 目标技能）" FontSize="15" FontWeight="SemiBold" />
             <TextBlock x:Name="TxtTarget" Style="{StaticResource Text.Dim}" Margin="0,4,0,0" TextWrapping="Wrap" />
         </StackPanel>
 
-        <!-- 左：源职业 + 源技能；右：预览 -->
+        <!-- 左：职业筛选 + 搜索 + 来源记录；右：预览 -->
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="380" />
+                <ColumnDefinition Width="420" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
@@ -39,18 +40,38 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
-                    <TextBlock Grid.Row="0" Text="源职业" Style="{StaticResource Text.CardTitle}" />
+                    <TextBlock Grid.Row="0" Text="职业筛选" Style="{StaticResource Text.CardTitle}" />
                     <ComboBox Grid.Row="1" x:Name="CmbClass" DisplayMemberPath="Display"
                               Margin="0,0,0,10" SelectionChanged="OnClassChanged" />
-                    <TextBlock Grid.Row="2" Text="源技能子项（58 B / 条）" Style="{StaticResource Text.CardTitle}" />
-                    <ListBox Grid.Row="3" x:Name="LstSkill" SelectionChanged="OnSkillChanged"
+                    <Grid Grid.Row="2" Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="搜索" Style="{StaticResource Text.FieldLabel}"
+                                   VerticalAlignment="Center" />
+                        <TextBox Grid.Column="1" x:Name="SearchBox" Height="26" Margin="6,0,0,0"
+                                 TextChanged="OnSearchChanged"
+                                 ToolTip="输入技能名、SID、职业号或职业名；多个词用空格分隔" />
+                    </Grid>
+                    <TextBlock Grid.Row="3" x:Name="TxtCount" Style="{StaticResource Text.Faint}"
+                               Margin="0,0,0,6" />
+                    <TextBlock Grid.Row="4" Text="来源技能记录（58 B / 条）"
+                               Style="{StaticResource Text.CardTitle}" />
+                    <ListBox Grid.Row="5" x:Name="LstSkill" SelectionChanged="OnSkillChanged"
                              Background="{StaticResource Brush.PanelAlt}" BorderThickness="0"
                              ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                         <ListBox.ItemTemplate>
                             <DataTemplate>
-                                <TextBlock Text="{Binding Display}" Margin="2,3" />
+                                <StackPanel Margin="2,3">
+                                    <TextBlock Text="{Binding Display}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding Detail}" Style="{StaticResource Text.Faint}"
+                                               FontSize="11" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
                     </ListBox>
@@ -74,7 +95,7 @@
         <!-- 底部：提示 + 按钮 -->
         <StackPanel Grid.Row="2" Margin="2,10,2,0">
             <TextBlock Style="{StaticResource Text.Faint}" TextWrapping="Wrap"
-                       Text="导入 = 把源技能整条 58 B 原样覆盖到目标技能（技能号/SID、类别、学习等级、隐藏技、气力、威力、命中、暴击、射程、最小射程、范围、特效号、附加状态、动作块、段表 全部一起换）。只改内存，关窗后仍需在人物页点「写入人物表」落盘。" />
+                       Text="导入 = 把源技能整条 58 B 原样覆盖到目标技能（技能号/SID、类别、学习等级、隐藏技、气力、威力、命中、暴击、射程、最小射程、范围、特效号、附加状态、动作块、段表 全部一起换）。列表按「职业 + 技能下标」列出具体记录（原版 302 条）；同一技能号可能有多条不同数据。只改内存，关窗后仍需在人物页点「写入人物表」落盘。" />
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
                 <Button Content="取消" Width="96" Margin="0,0,8,0" Click="OnCancelClick" />
                 <Button Content="导入（覆盖目标）" Width="150" Style="{StaticResource Button.Accent}"

@@ -163,6 +163,20 @@ namespace ShuiHuEdit.Tests
             t.EqInt(0, groupClassificationMismatches,
                     "每个 MAN 动作组的原版/新增标记与基线一致");
 
+            int frameCountErrors = 0;
+            for (int i = 0; i < inv.ActionGroups.Count; i++)
+            {
+                ManActionGroupInfo g = inv.ActionGroups[i];
+                if (g.FacingFrameCounts == null || g.FacingFrameCounts.Count != 4 || g.MinFrameCount <= 0)
+                    frameCountErrors++;
+                else
+                {
+                    for (int face = 0; face < g.FacingFrameCounts.Count; face++)
+                        if (g.FacingFrameCounts[face] <= 0) frameCountErrors++;
+                }
+            }
+            t.EqInt(0, frameCountErrors, "每个 MAN 动作组带四朝向帧数且最短帧数 > 0");
+
             t.EqInt(effect.Nb, inv.Effects.Count, "资源清单特效数 = 当前 EFFECT 表B 项数");
             t.EqInt(60, inv.OriginalEffects.Count, "资源清单原版特效数 = 60");
 

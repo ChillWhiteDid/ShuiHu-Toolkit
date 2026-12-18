@@ -80,6 +80,21 @@ namespace ShuiHuEdit.App.ViewModels.Human
         /// <summary>允许上限（含）。</summary>
         public int Max { get; private set; }
 
+        /// <summary>
+        /// 运行时调整输入范围（技能段表的触发帧会随当前动作的 MAN 帧数变化）。
+        /// 不自动改写当前值；当前值超范围时由调用方另行提示，用户下次编辑时仍按新范围校验。
+        /// </summary>
+        public void SetLimits(int min, int max)
+        {
+            if (max < min) max = min;
+            if (Min == min && Max == max) return;
+            Min = min;
+            Max = max;
+            RaisePropertyChanged("Min");
+            RaisePropertyChanged("Max");
+            RaisePropertyChanged("RangeText");
+        }
+
         /// <summary>输入框右侧常显的范围提示（如 <c>0..255</c>）；占位格为空串。</summary>
         public string RangeText
         {
@@ -101,7 +116,7 @@ namespace ShuiHuEdit.App.ViewModels.Human
             private set { SetField(ref _isError, value); }
         }
 
-        /// <summary>输入框是否可用（「移动成长率」占位格置 false）。</summary>
+        /// <summary>字段是否可编辑（「移动成长率」占位格、只读技能号等置 false）。</summary>
         public bool IsEnabled
         {
             get { return _isEnabled; }

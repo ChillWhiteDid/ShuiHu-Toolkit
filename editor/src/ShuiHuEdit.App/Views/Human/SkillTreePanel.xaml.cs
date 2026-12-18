@@ -265,13 +265,13 @@ namespace ShuiHuEdit.App.Views.Human
             return editor;
         }
 
-        /// <summary>整条导入：选源职业 / 源技能，把其 58 B 整条覆盖到当前选中技能。</summary>
+        /// <summary>加载整条技能：从全部具体记录中选择来源，把其整条覆盖到当前选中技能。</summary>
         private void OnImportClick(object sender, RoutedEventArgs e)
         {
             SkillTreeViewModel vm = Vm;
             if (vm == null || !vm.HasSelection)
             {
-                MessageBox.Show("请先选择要被覆盖的目标技能。", "ShuiHuEdit — 整条导入",
+                MessageBox.Show("请先选择要被覆盖的目标技能。", "ShuiHuEdit — 加载整条技能",
                     MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
@@ -284,7 +284,7 @@ namespace ShuiHuEdit.App.Views.Human
 
             if (!vm.ImportFrom(dlg.SourceClass, dlg.SourceSkillIndex))
             {
-                MessageBox.Show("导入失败（源技能参数非法）。", "ShuiHuEdit — 整条导入",
+                MessageBox.Show("加载整条技能失败（源技能参数非法）。", "ShuiHuEdit — 加载整条技能",
                     MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }

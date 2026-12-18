@@ -647,6 +647,31 @@ namespace ShuiHuEdit.App
                                 sb.AppendLine("category OK : 12 个功能标签下拉；当前 " + currentCategory +
                                               "；说明「" + baseVm.CategoryDescription + "」");
 
+                                // 通用说明条的选择控制器：悬停优先、聚焦清除悬停、失焦保留悬停、重置。
+                                object helpKeyA = new object();
+                                object helpKeyB = new object();
+                                object helpKeyC = new object();
+                                object helpKeyD = new object();
+                                var helpController = new FieldHelpController();
+                                helpController.SetFocused(helpKeyA);
+                                helpController.SetHovered(helpKeyB);
+                                if (!ReferenceEquals(helpController.Active, helpKeyB))
+                                    throw new InvalidOperationException("字段说明控制器未优先显示悬停字段");
+                                helpController.SetFocused(helpKeyC);
+                                if (!ReferenceEquals(helpController.Active, helpKeyC) ||
+                                    helpController.Hovered != null)
+                                    throw new InvalidOperationException("字段说明控制器聚焦时没有清除悬停");
+                                helpController.SetHovered(helpKeyD);
+                                helpController.SetFocused(null);
+                                if (!ReferenceEquals(helpController.Active, helpKeyD))
+                                    throw new InvalidOperationException("字段说明控制器失焦时没有保留悬停");
+                                helpController.Reset();
+                                if (helpController.Active != null || helpController.Focused != null ||
+                                    helpController.Hovered != null)
+                                    throw new InvalidOperationException("字段说明控制器重置失败");
+                                sb.AppendLine(
+                                    "field help controller OK : 悬停优先、聚焦清悬停、失焦保留悬停、重置");
+
                                 // 字段语义层：行内徽标随类别切换；聚焦/失焦切换说明条；恢复技威力 0/负数告警。
                                 ViewModels.Human.FieldEditor powerEditor =
                                     baseVm.Fields[ViewModels.Human.SkillFields.PowerFieldIndex];
@@ -657,12 +682,10 @@ namespace ShuiHuEdit.App
                                 TextBox powerBox = FindVisualChildByDataContext<TextBox>(window, powerEditor);
                                 if (powerBox == null)
                                     throw new InvalidOperationException("找不到威力数值输入框");
-                                TextBlock helpTitleBlock = skillPanel.FindName("SkillHelpTitle") as TextBlock;
-                                TextBlock helpBodyBlock = skillPanel.FindName("SkillHelpBody") as TextBlock;
-                                TextBlock warningTextBlock =
-                                    skillPanel.FindName("SkillPowerWarningText") as TextBlock;
-                                if (helpTitleBlock == null || helpBodyBlock == null || warningTextBlock == null)
-                                    throw new InvalidOperationException("找不到技能字段说明条/告警控件");
+                                Views.Controls.FieldHelpBar helpBar =
+                                    skillPanel.FindName("BaseFieldHelp") as Views.Controls.FieldHelpBar;
+                                if (helpBar == null)
+                                    throw new InvalidOperationException("找不到通用字段说明条控件");
                                 StackPanel powerRow = FindVisualAncestor<StackPanel>(powerBox);
                                 TextBlock powerLabel = powerRow != null
                                     ? powerRow.Children.OfType<TextBlock>().FirstOrDefault()
@@ -696,6 +719,118 @@ namespace ShuiHuEdit.App
                                     throw new InvalidOperationException("逐段表字段提示不应随基础页一起移除");
                                 sb.AppendLine(
                                     "field tooltip removed OK : 基础页字段标签/输入/下拉/徽标无 ToolTip；逐段表提示保留");
+                                TextBlock segmentRangeHint =
+                                    skillPanel.FindName("SegmentTriggerRangeHint") as TextBlock;
+                                TextBlock segmentDirectionLegend =
+                                    skillPanel.FindName("SegmentDirectionLegend") as TextBlock;
+                                if (segmentRangeHint == null || segmentDirectionLegend == null)
+                                    throw new InvalidOperationException("找不到段表动作帧提示或方向注释");
+                                if (segmentDirectionLegend.Text.IndexOf("0 = 当前瞄准格", StringComparison.Ordinal) < 0 ||
+                                    segmentDirectionLegend.Text.IndexOf("左转90°", StringComparison.Ordinal) < 0 ||
+                                    segmentDirectionLegend.Text.IndexOf("正后方", StringComparison.Ordinal) < 0 ||
+                                    segmentDirectionLegend.Text.IndexOf("右转90°", StringComparison.Ordinal) < 0)
+                                    throw new InvalidOperationException("方向 0/1/2/3 的文字注释不完整");
+                                sb.AppendLine(
+                                    "segment direction legend OK : 0 瞄准格 / 1 左转90° / 2 正后方 / 3 右转90°；标注仅单体分支生效");
+                                if (baseVm.OverlayWorkspace == null || baseVm.OverlayWorkspace.Inventory == null)
+                                {
+                                    sb.AppendLine("segment range SKIP : MAN 动作帧清单不可用");
+                                }
+                                else
+                                {
+                                    int segAction =
+                                        baseVm.Human.SkillAction(baseVm.ClassIndex, baseVm.SelectedIndex);
+                                    ManActionGroupInfo segGroup = null;
+                                    IReadOnlyList<ManActionGroupInfo> segGroups =
+                                        baseVm.OverlayWorkspace.Inventory.ActionGroups;
+                                    for (int gi = 0; gi < segGroups.Count; gi++)
+                                    {
+                                        ManActionGroupInfo candidate = segGroups[gi];
+                                        if (candidate.ClassIndex == baseVm.ClassIndex &&
+                                            candidate.ActionCode == 0 && candidate.GroupIndex == segAction)
+                                        {
+                                            segGroup = candidate;
+                                            break;
+                                        }
+                                    }
+                                    if (segGroup == null || segGroup.MinFrameCount <= 0)
+                                        throw new InvalidOperationException("找不到当前动作组的 MAN 帧数据");
+                                    int segLimit = Math.Max(0, segGroup.MinFrameCount - 1);
+                                    for (int si = 0; si < baseVm.Segments.Count; si++)
+                                    {
+                                        if (baseVm.Segments[si].Frame.Max != segLimit)
+                                            throw new InvalidOperationException("触发帧上限没有按动作帧数设置");
+                                    }
+                                    if (segmentRangeHint.Text.IndexOf("四朝向帧数", StringComparison.Ordinal) < 0)
+                                        throw new InvalidOperationException("段表上方缺少动作帧数提示");
+                                    double wheelMax = NumericWheel.GetMaximum(segFrameBox);
+                                    if (double.IsNaN(wheelMax) || (int)Math.Round(wheelMax) != segLimit)
+                                        throw new InvalidOperationException(
+                                            "触发帧滚轮上限没有跟随动作帧数：" + wheelMax);
+                                    ViewModels.Human.FieldEditor segFrameEditor = baseVm.Segments[0].Frame;
+                                    int oldSegFrame = segFrameEditor.Value;
+                                    segFrameEditor.Text = (segLimit + 1)
+                                        .ToString(System.Globalization.CultureInfo.InvariantCulture);
+                                    if (segFrameEditor.Value != oldSegFrame || !segFrameEditor.IsError)
+                                        throw new InvalidOperationException("超出动作帧数的触发帧没有被拒绝");
+                                    segFrameEditor.SetValue(oldSegFrame);
+                                    sb.AppendLine(
+                                        "segment range OK : 动作块 k=" + segAction + "，最短朝向 " +
+                                        segGroup.MinFrameCount + " 帧 → 触发帧上限 " + segLimit +
+                                        "；滚轮上限与输入拒绝生效");
+
+                                    ViewModels.Human.FieldEditor actionEditor =
+                                        baseVm.Fields[ViewModels.Human.SkillFields.ActionFieldIndex];
+                                    ViewModels.Human.FieldChoice originalActionChoice =
+                                        actionEditor.SelectedChoice;
+                                    if (originalActionChoice != null)
+                                    {
+                                        ManActionGroupInfo altGroup = null;
+                                        ViewModels.Human.FieldChoice altChoice = null;
+                                        for (int ci = 0; ci < actionEditor.Choices.Count; ci++)
+                                        {
+                                            ViewModels.Human.FieldChoice choice = actionEditor.Choices[ci];
+                                            if (choice.Value == segAction) continue;
+                                            ManActionGroupInfo found = null;
+                                            for (int gi = 0; gi < segGroups.Count; gi++)
+                                            {
+                                                ManActionGroupInfo candidate = segGroups[gi];
+                                                if (candidate.ClassIndex != baseVm.ClassIndex ||
+                                                    candidate.ActionCode != 0 ||
+                                                    candidate.GroupIndex != choice.Value) continue;
+                                                found = candidate;
+                                                break;
+                                            }
+                                            if (found == null || found.MinFrameCount <= 0 ||
+                                                found.MinFrameCount == segGroup.MinFrameCount) continue;
+                                            altGroup = found;
+                                            altChoice = choice;
+                                            break;
+                                        }
+                                        if (altChoice != null)
+                                        {
+                                            actionEditor.SelectedChoice = altChoice;
+                                            Pump();
+                                            int altLimit = Math.Max(0, altGroup.MinFrameCount - 1);
+                                            if (baseVm.Segments[0].Frame.Max != altLimit ||
+                                                baseVm.TriggerFrameHint.IndexOf(
+                                                    "k=" + altChoice.Value, StringComparison.Ordinal) < 0)
+                                                throw new InvalidOperationException(
+                                                    "换动作块后触发帧上限没有更新");
+                                            actionEditor.SelectedChoice = originalActionChoice;
+                                            Pump();
+                                            if (baseVm.Human.SkillAction(baseVm.ClassIndex, baseVm.SelectedIndex) !=
+                                                    segAction ||
+                                                baseVm.Segments[0].Frame.Max != segLimit)
+                                                throw new InvalidOperationException(
+                                                    "换动作块测试后触发帧上限或动作块没有恢复");
+                                            sb.AppendLine(
+                                                "segment range action-change OK : k=" + segAction + " → " +
+                                                altChoice.Value + " 时触发帧上限 " + segLimit + " → " +
+                                                altLimit + "，并恢复");
+                                        }
+                                    }
+                                }
                                 if (currentCategory >= 0 && currentCategory <= 11)
                                 {
                                     int originalPower =
@@ -783,17 +918,20 @@ namespace ShuiHuEdit.App
                                         throw new InvalidOperationException(
                                             "回复类威力说明没有切换到除数语义：" + baseVm.ContextHelpText);
                                     window.UpdateLayout();
-                                    if (!string.Equals(helpTitleBlock.Text, baseVm.ContextHelpTitle,
+                                    if (!string.Equals(helpBar.Title, baseVm.ContextHelpTitle,
                                             StringComparison.Ordinal) ||
-                                        !string.Equals(helpBodyBlock.Text, baseVm.ContextHelpText,
+                                        !string.Equals(helpBar.Text, baseVm.ContextHelpText,
                                             StringComparison.Ordinal) ||
-                                        !string.Equals(warningTextBlock.Text, baseVm.PowerWarningText,
-                                            StringComparison.Ordinal))
+                                        !string.Equals(helpBar.WarningText, baseVm.PowerWarningText,
+                                            StringComparison.Ordinal) ||
+                                        !helpBar.IsOpen || !helpBar.HasWarning ||
+                                        !ReferenceEquals(helpBar.DataContext, baseVm))
                                     {
                                         throw new InvalidOperationException(
-                                            "说明条/告警界面文字没有随 ViewModel 刷新：" +
-                                            helpTitleBlock.Text + " / " + helpBodyBlock.Text + " / " +
-                                            warningTextBlock.Text);
+                                            "通用说明条控件没有随 ViewModel 刷新：" +
+                                            helpBar.Title + " / " + helpBar.Text + " / " +
+                                            helpBar.WarningText + " / open=" + helpBar.IsOpen +
+                                            " / warning=" + helpBar.HasWarning);
                                     }
                                     int fieldHelpWidth = (int)Math.Round(window.ActualWidth);
                                     int fieldHelpHeight = (int)Math.Round(window.ActualHeight);
@@ -854,7 +992,7 @@ namespace ShuiHuEdit.App
                                             "悬停威力字段没有显示威力说明：" + baseVm.ContextHelpTitle +
                                             " / " + baseVm.ContextHelpText);
                                     window.UpdateLayout();
-                                    if (!string.Equals(helpBodyBlock.Text, baseVm.ContextHelpText,
+                                    if (!string.Equals(helpBar.Text, baseVm.ContextHelpText,
                                             StringComparison.Ordinal))
                                         throw new InvalidOperationException("悬停时说明条界面文字没有刷新");
                                     RaiseMouseLeave(powerRow);
@@ -888,6 +1026,204 @@ namespace ShuiHuEdit.App
                                     sb.AppendLine(
                                         "field help OK : 徽标、悬停/焦点说明、离开恢复、无基础字段 ToolTip 与回复技威力 0/负数告警均已校验");
                                 }
+
+                                // 方案 B：来源选择器列出全部职业的具体技能记录，支持筛选/搜索/预览；
+                                // 加载整条技能只改内存，可由面板快照还原。
+                                Button loadSkillBtn = skillPanel.FindName("BtnLoadWholeSkill") as Button;
+                                if (loadSkillBtn == null)
+                                    throw new InvalidOperationException("找不到「加载整条技能」入口按钮");
+                                ViewModels.Human.FieldEditor sidEditor =
+                                    baseVm.Fields[ViewModels.Human.SkillFields.SidFieldIndex];
+                                ViewModels.Human.FieldEditor categoryEditor =
+                                    baseVm.Fields[ViewModels.Human.SkillFields.CategoryFieldIndex];
+                                WrapPanel sidRow = skillPanel.FindName("SidFieldRow") as WrapPanel;
+                                StackPanel statusFieldRow = skillPanel.FindName("StatusFieldRow") as StackPanel;
+                                TextBox sidValueBox = skillPanel.FindName("SidValueBox") as TextBox;
+                                if (sidRow == null || sidValueBox == null || !ReferenceEquals(sidRow.DataContext, sidEditor) ||
+                                    !ReferenceEquals(loadSkillBtn.DataContext, sidEditor) ||
+                                    !ReferenceEquals(FindVisualAncestor<WrapPanel>(loadSkillBtn), sidRow) ||
+                                    statusFieldRow == null || !ReferenceEquals(statusFieldRow.DataContext, statusEditor))
+                                    throw new InvalidOperationException("首行没有同时显示只读技能号与附加状态%");
+                                if (sidEditor.IsEnabled || sidValueBox.IsEnabled || !loadSkillBtn.IsEnabled ||
+                                    !categoryEditor.IsEnabled)
+                                    throw new InvalidOperationException(
+                                        "技能号应只读，其它字段应可编辑：" + sidEditor.IsEnabled + "/" +
+                                        sidValueBox.IsEnabled);
+                                string[] expectedGridLabels =
+                                {
+                                    "学习等级", "隐藏技", "气力消耗", "威力", "命中", "暴击",
+                                    "射程", "最小射程", "范围半径", "特效号/SE", "类别", "动作块"
+                                };
+                                if (baseVm.Fields.Count != 14 || baseVm.GridFields.Count != expectedGridLabels.Length ||
+                                    baseVm.GridFields.Contains(sidEditor) || baseVm.GridFields.Contains(statusEditor) ||
+                                    !baseVm.GridFields.Contains(categoryEditor))
+                                    throw new InvalidOperationException("技能号/附加状态%未从字段网格首行拆出，或类别未回到字段网格");
+                                for (int f = 0; f < expectedGridLabels.Length; f++)
+                                {
+                                    if (!string.Equals(baseVm.GridFields[f].Label, expectedGridLabels[f],
+                                            StringComparison.Ordinal))
+                                        throw new InvalidOperationException(
+                                            "字段网格配对没有恢复：" + f + " → " + baseVm.GridFields[f].Label);
+                                }
+                                var panelButtons = new List<Button>();
+                                CollectVisualChildren(skillPanel, panelButtons);
+                                int loadButtonCount = panelButtons.Count(b =>
+                                    string.Equals(b.Content as string, "加载整条技能…", StringComparison.Ordinal));
+                                int legacyButtonCount = panelButtons.Count(b =>
+                                    string.Equals(b.Content as string, "整条导入…", StringComparison.Ordinal));
+                                if (loadButtonCount != 1 || legacyButtonCount != 0)
+                                    throw new InvalidOperationException(
+                                        "整条技能入口不唯一：加载=" + loadButtonCount + "，旧整条导入=" +
+                                        legacyButtonCount);
+                                baseVm.SetHoveredField(null);
+                                baseVm.SetFocusedField(null);
+                                Pump();
+                                RaiseMouseEnter(sidRow);
+                                Pump();
+                                if (!string.Equals(baseVm.ContextHelpTitle, "字段说明", StringComparison.Ordinal) ||
+                                    baseVm.ContextHelpText.IndexOf("不能单独修改", StringComparison.Ordinal) < 0)
+                                    throw new InvalidOperationException(
+                                        "悬停只读技能号时没有显示只读说明：" + baseVm.ContextHelpText);
+                                RaiseMouseLeave(sidRow);
+                                Pump();
+                                if (!string.Equals(baseVm.ContextHelpTitle, "类别说明", StringComparison.Ordinal))
+                                    throw new InvalidOperationException("离开只读技能号后没有恢复类别说明");
+                                sb.AppendLine(
+                                    "skill sid row OK : 技能号只读置灰；唯一「加载整条技能…」紧邻技能号；鼠标悬停说明正常");
+                                sb.AppendLine(
+                                    "field grid OK : 首行只读技能号+附加状态%；类别回到左列末行；其余字段保持原两列配对（学习等级|隐藏技 … 类别|动作块）");
+                                int totalSkillRecords = 0;
+                                for (int c = 0; c < baseVm.Human.Count; c++)
+                                {
+                                    int sc = baseVm.Human.SkillCount(c);
+                                    if (sc > ShHuman.SkillMax) sc = ShHuman.SkillMax;
+                                    totalSkillRecords += sc;
+                                }
+                                Views.Dialogs.SkillImportWindow picker = null;
+                                Views.Dialogs.SkillImportWindow.SkillPickRow sourceRow = null;
+                                try
+                                {
+                                    picker = new Views.Dialogs.SkillImportWindow(
+                                        baseVm.Human, baseVm.ClassIndex, baseVm.SelectedIndex,
+                                        baseVm.SelectedInfo)
+                                    {
+                                        WindowStartupLocation = WindowStartupLocation.Manual,
+                                        Left = -20000, Top = -20000, ShowInTaskbar = false
+                                    };
+                                    picker.Show();
+                                    Pump();
+                                    picker.UpdateLayout();
+                                    ListBox pickList = picker.FindName("LstSkill") as ListBox;
+                                    ComboBox pickClass = picker.FindName("CmbClass") as ComboBox;
+                                    TextBox pickSearch = picker.FindName("SearchBox") as TextBox;
+                                    TextBlock pickPreview = picker.FindName("TxtPreview") as TextBlock;
+                                    TextBlock pickCount = picker.FindName("TxtCount") as TextBlock;
+                                    if (pickList == null || pickClass == null || pickSearch == null ||
+                                        pickPreview == null || pickCount == null)
+                                        throw new InvalidOperationException("来源选择器缺少必要控件");
+                                    if (totalSkillRecords < 1 || pickList.Items.Count != totalSkillRecords ||
+                                        pickClass.Items.Count != baseVm.Human.Count + 1 ||
+                                        pickClass.SelectedIndex != 0)
+                                        throw new InvalidOperationException(
+                                            "来源选择器未列出全部记录：" + pickList.Items.Count + "/" +
+                                            totalSkillRecords + "，职业筛选 " + pickClass.Items.Count);
+
+                                    var allPickRows = pickList.Items
+                                        .Cast<Views.Dialogs.SkillImportWindow.SkillPickRow>().ToList();
+                                    string firstDisplay = allPickRows[0].Display;
+                                    pickSearch.Text = firstDisplay;
+                                    Pump();
+                                    if (pickList.Items.Count <= 0 || pickList.Items.Count >= totalSkillRecords)
+                                        throw new InvalidOperationException(
+                                            "来源搜索没有缩小列表：" + pickList.Items.Count);
+                                    pickSearch.Text = string.Empty;
+                                    Pump();
+                                    if (pickList.Items.Count != totalSkillRecords)
+                                        throw new InvalidOperationException("清空搜索后来源列表没有恢复");
+
+                                    pickClass.SelectedIndex = 1;
+                                    Pump();
+                                    int expectedClassCount = baseVm.Human.SkillCount(0);
+                                    if (expectedClassCount > ShHuman.SkillMax)
+                                        expectedClassCount = ShHuman.SkillMax;
+                                    if (pickList.Items.Count != expectedClassCount ||
+                                        pickList.Items.Cast<Views.Dialogs.SkillImportWindow.SkillPickRow>()
+                                            .Any(r => r.Cls != 0))
+                                        throw new InvalidOperationException("来源职业筛选结果不正确");
+                                    pickClass.SelectedIndex = 0;
+                                    Pump();
+                                    if (pickList.Items.Count != totalSkillRecords)
+                                        throw new InvalidOperationException("切回全部职业后来源列表没有恢复");
+
+                                    int currentTargetSid =
+                                        baseVm.Human.SkillSid(baseVm.ClassIndex, baseVm.SelectedIndex);
+                                    sourceRow = pickList.Items
+                                        .Cast<Views.Dialogs.SkillImportWindow.SkillPickRow>()
+                                        .FirstOrDefault(r => r.Sid != currentTargetSid);
+                                    if (sourceRow == null)
+                                        throw new InvalidOperationException("来源选择器里没有不同 SID 的记录");
+                                    pickList.SelectedItem = sourceRow;
+                                    Pump();
+                                    if (picker.SourceClass != sourceRow.Cls ||
+                                        picker.SourceSkillIndex != sourceRow.Index ||
+                                        pickPreview.Text.IndexOf(
+                                            NamesData.SkillName(sourceRow.Sid),
+                                            StringComparison.Ordinal) < 0)
+                                        throw new InvalidOperationException(
+                                            "来源选择没有同步到 SourceClass/预览：" +
+                                            picker.SourceClass + "/" + picker.SourceSkillIndex);
+                                    int pickerWidth = (int)Math.Round(picker.ActualWidth);
+                                    int pickerHeight = (int)Math.Round(picker.ActualHeight);
+                                    if (pickerWidth <= 0 || pickerHeight <= 0)
+                                        throw new InvalidOperationException("来源选择器尺寸非法");
+                                    var pickerBitmap = new RenderTargetBitmap(
+                                        pickerWidth, pickerHeight, 96, 96, PixelFormats.Pbgra32);
+                                    pickerBitmap.Render(picker);
+                                    var pickerEncoder = new PngBitmapEncoder();
+                                    pickerEncoder.Frames.Add(BitmapFrame.Create(pickerBitmap));
+                                    string pickerPath = Path.Combine(
+                                        Path.GetDirectoryName(outPath) ?? ".", "smoke-skill-picker.png");
+                                    using (var pickerStream = new FileStream(
+                                        pickerPath, FileMode.Create, FileAccess.Write))
+                                    {
+                                        pickerEncoder.Save(pickerStream);
+                                    }
+                                    sb.AppendLine(
+                                        "skill load picker OK : " + totalSkillRecords +
+                                        " 条具体来源；职业筛选/搜索/预览；选中 职业 " + sourceRow.Cls +
+                                        " 技能 " + (sourceRow.Index + 1) + "（SID " + sourceRow.Sid +
+                                        "）→ " + pickerPath);
+                                }
+                                finally
+                                {
+                                    if (picker != null) picker.Close();
+                                }
+                                Pump();
+
+                                if (sourceRow == null)
+                                    throw new InvalidOperationException("来源选择器没有可测试的来源记录");
+                                int targetSidBefore =
+                                    baseVm.Human.SkillSid(baseVm.ClassIndex, baseVm.SelectedIndex);
+                                int sourceCat = baseVm.Human.SkillCat(sourceRow.Cls, sourceRow.Index);
+                                int sourcePower = baseVm.Human.SkillPower(sourceRow.Cls, sourceRow.Index);
+                                if (!baseVm.ImportFrom(sourceRow.Cls, sourceRow.Index))
+                                    throw new InvalidOperationException("整条技能导入返回失败");
+                                if (baseVm.Human.SkillSid(baseVm.ClassIndex, baseVm.SelectedIndex) !=
+                                        sourceRow.Sid ||
+                                    baseVm.Human.SkillCat(baseVm.ClassIndex, baseVm.SelectedIndex) != sourceCat ||
+                                    baseVm.Human.SkillPower(baseVm.ClassIndex, baseVm.SelectedIndex) != sourcePower ||
+                                    baseVm.ChangedCount == 0)
+                                    throw new InvalidOperationException("整条技能导入没有覆盖完整记录或未标脏");
+                                baseVm.ResetWindowEdits();
+                                Pump();
+                                if (baseVm.Human.SkillSid(baseVm.ClassIndex, baseVm.SelectedIndex) !=
+                                        targetSidBefore ||
+                                    baseVm.ChangedCount != 0)
+                                    throw new InvalidOperationException("加载整条技能后无法由面板快照还原原记录");
+                                Keyboard.ClearFocus();
+                                baseVm.SetFocusedField(null);
+                                baseVm.SetHoveredField(null);
+                                Pump();
 
                                 // 数值框滚轮：未聚焦不改；聚焦后 ±1；到达范围边界不再变化。
                                 if (NumericWheel.GetStepForModifiers(ModifierKeys.None) != 1 ||
@@ -1600,6 +1936,21 @@ namespace ShuiHuEdit.App
                 if (box != null) return box;
             }
             return null;
+        }
+
+        /// <summary>收集可视树中的指定类型后代（smoke 检查唯一入口按钮）。</summary>
+        private static void CollectVisualChildren<T>(DependencyObject parent, List<T> result)
+            where T : DependencyObject
+        {
+            if (parent == null) return;
+            int n = VisualTreeHelper.GetChildrenCount(parent);
+            for (int i = 0; i < n; i++)
+            {
+                DependencyObject child = VisualTreeHelper.GetChild(parent, i);
+                T hit = child as T;
+                if (hit != null) result.Add(hit);
+                CollectVisualChildren(child, result);
+            }
         }
 
         /// <summary>给控件抬一个滚轮事件（smoke 里用来验证聚焦后的滚轮行为，不依赖真实鼠标）。</summary>

@@ -68,7 +68,8 @@ namespace ShuiHuEdit.Core
                 for (int k = 0; k < count; k++)
                 {
                     bool isOriginal = SkillResourceBaseline.IsOriginalAction0Group(cls, k);
-                    var info = new ManActionGroupInfo(cls, 0, k, isOriginal);
+                    var info = new ManActionGroupInfo(cls, 0, k, isOriginal,
+                        ReadFacingFrameCounts(man, cls, k));
                     actionGroups.Add(info);
                     if (isOriginal) originalActionGroups.Add(info);
                 }
@@ -86,17 +87,50 @@ namespace ShuiHuEdit.Core
 
             return new SkillResourceInventory(actionGroups, originalActionGroups, effects, originalEffects);
         }
+
+        /// <summary>读取一个动作组在四个朝向下的 MAN 片段帧数；读不到时对应项为 0。</summary>
+        private static int[] ReadFacingFrameCounts(ShMan man, int classIndex, int groupIndex)
+        {
+            var frames = new int[4];
+            for (int facing = 0; facing < 4; facing++)
+            {
+                int firstEntry;
+                int lastEntry;
+                if (man.AnimRange(classIndex, 0, groupIndex, facing, out firstEntry, out lastEntry) != 0)
+                    continue;
+                frames[facing] = lastEntry - firstEntry + 1;
+            }
+            return frames;
+        }
     }
 
-    /// <summary>一个 MAN 动作组（4 个朝向段）的只读描述。</summary>
+    /// <summary>一个 MAN 动作组（4 个朝向段）的只读描述，含四朝向帧数。</summary>
     public sealed class ManActionGroupInfo
     {
-        internal ManActionGroupInfo(int classIndex, int actionCode, int groupIndex, bool isOriginal)
+        private readonly int[] _facingFrameCounts;
+        private readonly int _minFrameCount;
+
+        internal ManActionGroupInfo(int classIndex, int actionCode, int groupIndex, bool isOriginal,
+                                    int[] facingFrameCounts)
         {
             ClassIndex = classIndex;
             ActionCode = actionCode;
             GroupIndex = groupIndex;
             IsOriginal = isOriginal;
+            _facingFrameCounts = facingFrameCounts ?? new int[4];
+
+            int min = int.MaxValue;
+            bool invalid = _facingFrameCounts.Length != 4;
+            if (!invalid)
+            {
+                for (int i = 0; i < _facingFrameCounts.Length; i++)
+                {
+                    int count = _facingFrameCounts[i];
+                    if (count <= 0) { invalid = true; break; }
+                    if (count < min) min = count;
+                }
+            }
+            _minFrameCount = invalid ? 0 : min;
         }
 
         /// <summary>职业（= MAN 表A 下标 / 形象类）。</summary>
@@ -110,6 +144,12 @@ namespace ShuiHuEdit.Core
 
         /// <summary>是否落在原版 MAN 基线内。</summary>
         public bool IsOriginal { get; private set; }
+
+        /// <summary>四个朝向（0..3）的片段帧数；对应朝向不可读时为 0。</summary>
+        public IReadOnlyList<int> FacingFrameCounts { get { return _facingFrameCounts; } }
+
+        /// <summary>四个朝向中最短的片段帧数；任一朝向不可读或为空时为 0。</summary>
+        public int MinFrameCount { get { return _minFrameCount; } }
     }
 
     /// <summary>一个 EFFECT 特效编号的只读描述。</summary>

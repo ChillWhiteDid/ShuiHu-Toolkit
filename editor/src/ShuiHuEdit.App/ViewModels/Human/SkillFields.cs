@@ -51,6 +51,9 @@ namespace ShuiHuEdit.App.ViewModels.Human
         /// <summary>段表在 <see cref="All"/> 里的起始下标。</summary>
         public const int SegmentStart = 14;
 
+        /// <summary>技能号在 <see cref="All"/> 里的下标（基础页只读，由整条技能载入一起更换）。</summary>
+        public const int SidFieldIndex = 0;
+
         /// <summary>类别在 <see cref="All"/> 里的下标（基础页用 0..11 的带标签下拉选择）。</summary>
         public const int CategoryFieldIndex = 1;
 
@@ -75,7 +78,7 @@ namespace ShuiHuEdit.App.ViewModels.Human
 
             Add(list, "技能号", 0, 65535,
                 delegate(ShHuman h, int c, int i) { return h.SkillSid(c, i); },
-                delegate(ShHuman h, int c, int i, int v) { return h.SetSkillSid(c, i, v); }, "技能号：决定技能名称和特效名称；修改后会连带换名，不影响其他数据。");
+                delegate(ShHuman h, int c, int i, int v) { return h.SetSkillSid(c, i, v); }, "技能号：由整条技能决定，不能单独修改；用右侧「加载整条技能…」选择来源并预览后，技能号会和其它字段一起更换。");
             Add(list, "类别", 0, 11,
                 delegate(ShHuman h, int c, int i) { return h.SkillCat(c, i); },
                 delegate(ShHuman h, int c, int i, int v) { return h.SetSkillCat(c, i, v); }, "技能类别：决定范围图案、技能性质（攻击 / 气力回复 / 体力回复）、施放音效和 AI 是否使用。聚焦后可用滚轮切换。");
@@ -126,13 +129,13 @@ namespace ShuiHuEdit.App.ViewModels.Human
                 string prefix = "段" + (seg + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) + " ";
                 Add(list, prefix + "触发帧", 0, 9999,
                     delegate(ShHuman h, int c, int i) { return h.SkillSeg(c, i, s, 0); },
-                    delegate(ShHuman h, int c, int i, int v) { return h.SetSkillSeg(c, i, s, 0, v); }, "触发帧：动画播放到该帧时结算本段伤害。");
+                    delegate(ShHuman h, int c, int i, int v) { return h.SetSkillSeg(c, i, s, 0, v); }, "触发帧：相对动作首帧的帧偏移；0 = 不触发（会卡住后续段），可用范围见段表上方提示，须按段递增。");
                 Add(list, prefix + "倍率%", 0, 9999,
                     delegate(ShHuman h, int c, int i) { return h.SkillSeg(c, i, s, 1); },
-                    delegate(ShHuman h, int c, int i, int v) { return h.SetSkillSeg(c, i, s, 1, v); }, "倍率%：本段伤害按该百分比计算（100 = 100%）；每段独立判定命中与暴击。");
+                    delegate(ShHuman h, int c, int i, int v) { return h.SetSkillSeg(c, i, s, 1, v); }, "倍率%：本段伤害按该百分比计算（100 = 100%）；每段独立判定命中与暴击；倍率为 0 时不结算伤害，但仍推进段号。");
                 Add(list, prefix + "方向", 0, 3,
                     delegate(ShHuman h, int c, int i) { return h.SkillSeg(c, i, s, 2); },
-                    delegate(ShHuman h, int c, int i, int v) { return h.SetSkillSeg(c, i, s, 2, v); }, "方向：本段动画相对施法方向的朝向偏移（0–3）。");
+                    delegate(ShHuman h, int c, int i, int v) { return h.SetSkillSeg(c, i, s, 2, v); }, "方向：0 = 当前瞄准格；1/2/3 = 相对当前朝向的左转90°/正后方/右转90°相邻格；仅单体目标分支生效。");
             }
 
             return list.ToArray();

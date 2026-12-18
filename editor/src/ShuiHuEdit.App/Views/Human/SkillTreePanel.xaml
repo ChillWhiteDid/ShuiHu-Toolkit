@@ -1,12 +1,14 @@
 <UserControl x:Class="ShuiHuEdit.App.Views.Human.SkillTreePanel"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Name="SkillTreeRoot"
              xmlns:infra="clr-namespace:ShuiHuEdit.App.Infrastructure"
+             xmlns:controls="clr-namespace:ShuiHuEdit.App.Views.Controls"
              xmlns:human="clr-namespace:ShuiHuEdit.App.Views.Human">
     <!--
         技能树面板（内嵌在人物编辑页右列，原「技能（该职业）」卡片位置）：
         左 = 该职业全部 58 B 技能子项 + 记录 +0x1F 起 7 个技能槽（只读）；
-        右 = 「基础修改 / 拓展修改」两个页签：基础页是原 14 个标量字段 + 攻击段表 + 提示，
+        右 = 「基础修改 / 拓展修改」两个页签：基础页是 14 个标量字段（技能号只读）+ 攻击段表 + 提示，
         拓展页只放原版数据无法表达的新动作/新特效、逐段 fx、形状（写 logic-skills.txt）。
         两个页签底部都有「效果预览」开关：在当前标签页内容区下方展开页内预览，默认保留左侧技能列表；
         预览标题栏可手动「隐藏列表」给预览让宽度，亦可「放大窗口」。拓展页底部另有保存/还原入口。
@@ -44,6 +46,14 @@
             <Setter Property="infra:NumericWheel.IsEnabled" Value="True" />
             <Style.Triggers>
                 <DataTrigger Binding="{Binding IsError}" Value="True">
+                    <Setter Property="BorderBrush" Value="{StaticResource Brush.Danger}" />
+                    <Setter Property="BorderThickness" Value="2" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="SegmentFrameBox" TargetType="{x:Type TextBox}" BasedOn="{StaticResource FieldBox}">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Frame.IsError}" Value="True">
                     <Setter Property="BorderBrush" Value="{StaticResource Brush.Danger}" />
                     <Setter Property="BorderThickness" Value="2" />
                 </DataTrigger>
@@ -215,8 +225,58 @@
                                            Foreground="{StaticResource Brush.Warn}"
                                            TextWrapping="Wrap" LineHeight="18" />
                             </Border>
+                            <!-- 首行：只读技能号 + 附加状态%；类别回到左列末行，其余字段保持原两列配对。入口与技能号同排。 -->
+                            <Grid Margin="0,6,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <WrapPanel x:Name="SidFieldRow" Grid.Column="0" Orientation="Horizontal"
+                                           Margin="0,2,8,2" DataContext="{Binding SidEditor}"
+                                           MouseEnter="OnFieldMouseEnter"
+                                           MouseLeave="OnFieldMouseLeave">
+                                    <TextBlock Text="{Binding Label}" Style="{StaticResource Text.FieldLabel}"
+                                               Width="66" VerticalAlignment="Center"
+                                               Foreground="{StaticResource Brush.TextDim}" />
+                                    <TextBox x:Name="SidValueBox" Style="{StaticResource FieldBox}" Width="58"
+                                             IsEnabled="{Binding IsEnabled}" IsTabStop="False"
+                                             Text="{Binding Text, UpdateSourceTrigger=LostFocus}" />
+                                    <Button x:Name="BtnLoadWholeSkill" Content="加载整条技能…" Width="124" Height="26"
+                                            Margin="8,0,0,0" VerticalAlignment="Center"
+                                            IsEnabled="{Binding DataContext.HasSelection, ElementName=SkillTreeRoot}"
+                                            Click="OnImportClick"
+                                            ToolTip="从全部具体技能记录中选择一条（可按职业筛选/搜索），先预览整条技能，再覆盖当前技能（只改内存）" />
+                                </WrapPanel>
+                                <StackPanel x:Name="StatusFieldRow" Grid.Column="1" Orientation="Horizontal"
+                                            Margin="0,2,8,2" DataContext="{Binding StatusEditor}"
+                                            MouseEnter="OnFieldMouseEnter"
+                                            MouseLeave="OnFieldMouseLeave">
+                                    <TextBlock Text="{Binding Label}" Style="{StaticResource Text.FieldLabel}"
+                                               Width="66" />
+                                    <TextBox Style="{StaticResource FieldBox}" Width="58"
+                                             IsEnabled="{Binding IsEnabled}"
+                                             Visibility="{Binding IsNumericInput, Converter={StaticResource BoolToVis}}"
+                                             Text="{Binding Text, UpdateSourceTrigger=LostFocus}"
+                                             KeyDown="OnFieldKeyDown"
+                                             GotKeyboardFocus="OnFieldGotKeyboardFocus"
+                                             LostKeyboardFocus="OnFieldLostKeyboardFocus" />
+                                    <TextBlock Text="{Binding RangeText}" Style="{StaticResource Text.Faint}"
+                                               Width="48" Margin="4,0,0,0" VerticalAlignment="Center"
+                                               Visibility="{Binding IsNumericInput, Converter={StaticResource BoolToVis}}"
+                                               TextTrimming="CharacterEllipsis" ToolTip="{Binding RangeText}" />
+                                    <Border Visibility="{Binding HasBadge, Converter={StaticResource BoolToVis}}"
+                                            Background="{StaticResource Brush.PanelAlt}"
+                                            BorderBrush="{StaticResource Brush.Border}" BorderThickness="1"
+                                            CornerRadius="3" Padding="4,0" Margin="6,0,0,0"
+                                            VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Badge}"
+                                                   Foreground="{StaticResource Brush.TextFaint}"
+                                                   FontSize="11" />
+                                    </Border>
+                                </StackPanel>
+                            </Grid>
                             <!-- 基础字段说明统一显示在下方的说明条（悬停/焦点驱动），这里不再挂 ToolTip。逐段表仍保留提示。 -->
-                            <ItemsControl ItemsSource="{Binding Fields}" IsEnabled="{Binding HasSelection}">
+                            <ItemsControl ItemsSource="{Binding GridFields}" IsEnabled="{Binding HasSelection}">
                                 <ItemsControl.ItemsPanel>
                                     <ItemsPanelTemplate>
                                         <UniformGrid Columns="2" />
@@ -263,38 +323,12 @@
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
-                            <Border Background="{StaticResource Brush.PanelAlt}"
-                                    BorderBrush="{StaticResource Brush.Border}" BorderThickness="1"
-                                    CornerRadius="4" Padding="8,6" Margin="0,6,8,0" MinHeight="40"
-                                    Visibility="{Binding HasSelection, Converter={StaticResource BoolToVis}}">
-                                <StackPanel>
-                                    <DockPanel LastChildFill="True">
-                                        <TextBlock x:Name="SkillHelpTitle" DockPanel.Dock="Left"
-                                                   Text="{Binding ContextHelpTitle, Mode=OneWay}"
-                                                   FontWeight="SemiBold"
-                                                   Foreground="{StaticResource Brush.TextDim}"
-                                                   VerticalAlignment="Top" />
-                                        <TextBlock DockPanel.Dock="Left" Text="："
-                                                   Foreground="{StaticResource Brush.TextDim}"
-                                                   VerticalAlignment="Top" />
-                                        <TextBlock x:Name="SkillHelpBody"
+                            <controls:FieldHelpBar x:Name="BaseFieldHelp" Margin="0,6,8,0"
+                                                   IsOpen="{Binding HasSelection}"
+                                                   Title="{Binding ContextHelpTitle, Mode=OneWay}"
                                                    Text="{Binding ContextHelpText, Mode=OneWay}"
-                                                   Foreground="{StaticResource Brush.Text}"
-                                                   TextWrapping="Wrap" LineHeight="18" />
-                                    </DockPanel>
-                                    <DockPanel x:Name="SkillPowerWarningPanel" LastChildFill="True"
-                                               Margin="0,3,0,0"
-                                               Visibility="{Binding HasPowerWarning, Converter={StaticResource BoolToVis}}">
-                                        <TextBlock DockPanel.Dock="Left" Text="⚠ "
-                                                   Foreground="{StaticResource Brush.Warn}"
-                                                   VerticalAlignment="Top" />
-                                        <TextBlock x:Name="SkillPowerWarningText"
-                                                   Text="{Binding PowerWarningText, Mode=OneWay}"
-                                                   Foreground="{StaticResource Brush.Warn}"
-                                                   TextWrapping="Wrap" LineHeight="18" />
-                                    </DockPanel>
-                                </StackPanel>
-                            </Border>
+                                                   WarningText="{Binding PowerWarningText, Mode=OneWay}"
+                                                   HasWarning="{Binding HasPowerWarning}" />
                             <TextBlock Style="{StaticResource Text.Faint}" TextWrapping="Wrap" Margin="0,6,0,0"
                                        Text="{Binding ResourceSelectionHint}" />
                         </StackPanel>
@@ -304,6 +338,12 @@
                         <StackPanel>
                             <TextBlock Text="攻击段表（+0x1C 起 5 段 × 6 B，第 5 段数据恒 0）"
                                        Style="{StaticResource Text.CardTitle}" />
+                            <TextBlock x:Name="SegmentTriggerRangeHint" Text="{Binding TriggerFrameHint}"
+                                       Style="{StaticResource Text.Faint}" TextWrapping="Wrap"
+                                       Margin="0,2,0,0" />
+                            <TextBlock x:Name="SegmentDirectionLegend" Style="{StaticResource Text.Dim}"
+                                       TextWrapping="Wrap" Margin="0,2,0,4"
+                                       Text="方向字段：0 = 当前瞄准格；1 = 相对当前朝向左转90°的相邻格；2 = 正后方相邻格；3 = 右转90°的相邻格。非 0 时只打自身相邻格，且仅单体目标分支生效。" />
                             <ItemsControl ItemsSource="{Binding Segments}" IsEnabled="{Binding HasSelection}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
@@ -320,9 +360,9 @@
                                             <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="0,0,10,0">
                                                 <TextBlock Text="触发帧" Style="{StaticResource SegLabel}"
                                                            ToolTip="{Binding Frame.Hint}" />
-                                                <TextBox Style="{StaticResource FieldBox}" Width="54"
+                                                <TextBox Style="{StaticResource SegmentFrameBox}" Width="54"
                                                          infra:NumericWheel.Minimum="0"
-                                                         infra:NumericWheel.Maximum="9999"
+                                                         infra:NumericWheel.Maximum="{Binding Frame.Max}"
                                                          Text="{Binding Frame.Text, UpdateSourceTrigger=LostFocus}"
                                                          ToolTip="{Binding Frame.Hint}"
                                                          KeyDown="OnFieldKeyDown" />
@@ -347,8 +387,20 @@
                                                          ToolTip="{Binding Dir.Hint}"
                                                          KeyDown="OnFieldKeyDown" />
                                             </StackPanel>
-                                            <TextBlock Grid.Column="4" Text="{Binding Note}" Style="{StaticResource Text.Faint}"
-                                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Grid.Column="4" Text="{Binding Note}"
+                                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="{x:Type TextBlock}"
+                                                           BasedOn="{StaticResource Text.Faint}">
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsOutOfRange}" Value="True">
+                                                                <Setter Property="Foreground"
+                                                                        Value="{StaticResource Brush.Danger}" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
                                         </Grid>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
@@ -356,13 +408,6 @@
                         </StackPanel>
                     </Border>
 
-                    <Border Style="{StaticResource Card}" Padding="10" Margin="0,6,0,0">
-                        <StackPanel>
-                            <TextBlock Text="提示" Style="{StaticResource Text.CardTitle}" />
-                            <TextBlock TextWrapping="Wrap" LineHeight="19" Style="{StaticResource Text.Faint}"
-                                       Text="· SID 决定技能名与效果名，改 SID 会连带换名字（名字来自 EXE 字符串表，不在 HUMAN.HUM 里）。&#10;· 倍率在「保底伤害之后、防御 ×70% 之前」生效；每段独立重掷命中/暴击。&#10;· 段表 (触发帧 0 / 倍率 0) = 该段不触发。&#10;· 隐藏技：0 = 普通技能，1 = 隐藏技；只可改标志，不能增删技能条数。&#10;· 这里只改内存，回页面点顶部「写入人物表」才落盘。" />
-                        </StackPanel>
-                    </Border>
                 </StackPanel>
                     </ScrollViewer>
                     <Thumb x:Name="BasePreviewSplitter" Grid.Row="1"
@@ -454,8 +499,6 @@
             <StackPanel Grid.Column="1" Orientation="Horizontal">
                 <Button x:Name="BtnEffectPreview" Content="效果预览" Width="100" Click="OnPreviewEffectClick"
                         ToolTip="在当前标签页内展开技能效果预览；预览只读不写盘" />
-                <Button Content="整条导入…" Width="100" Margin="8,0,0,0" Click="OnImportClick"
-                        ToolTip="选择源职业的技能，把它的整条技能数值覆盖到当前选中的技能（只改内存，落盘回页面）" />
                 <Button Content="还原技能修改" Width="120" Margin="8,0,0,0" Click="OnResetClick"
                         ToolTip="把技能子项恢复成本页载入时的样子（只影响内存）" />
             </StackPanel>
