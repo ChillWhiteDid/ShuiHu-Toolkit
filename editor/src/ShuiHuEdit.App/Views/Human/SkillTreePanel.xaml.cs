@@ -193,6 +193,30 @@ namespace ShuiHuEdit.App.Views.Human
             e.Handled = true;
         }
 
+        /// <summary>
+        /// 类别下拉框的滚轮切换：仅当键盘焦点在下拉框内且列表未展开时，
+        /// 滚轮逐项切换，到首尾不循环。动作块/特效号等其它下拉不受影响。
+        /// </summary>
+        private void OnFieldComboPreviewMouseWheel(object sender, MouseWheelEventArgs e)
+        {
+            ComboBox combo = sender as ComboBox;
+            FieldEditor editor = combo != null ? combo.DataContext as FieldEditor : null;
+            if (combo == null || editor == null || !editor.WheelSelectionEnabled) return;
+            if (!combo.IsKeyboardFocusWithin || combo.IsDropDownOpen) return;
+            if (e.Delta == 0) return;
+
+            int index = combo.SelectedIndex;
+            if (index < 0) return;
+            int next = index + (e.Delta < 0 ? 1 : -1);
+            if (next < 0 || next >= combo.Items.Count)
+            {
+                e.Handled = true;
+                return;
+            }
+            combo.SelectedIndex = next;
+            e.Handled = true;
+        }
+
         /// <summary>整条导入：选源职业 / 源技能，把其 58 B 整条覆盖到当前选中技能。</summary>
         private void OnImportClick(object sender, RoutedEventArgs e)
         {

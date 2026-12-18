@@ -14,7 +14,7 @@ namespace ShuiHuEdit.App.ViewModels.Goods
     /// <para><see cref="SetValue"/> 用于从 Core 回填（换选中行 / 写盘后刷新），不会触发 <c>commit</c>，
     /// 因此不会产生「回填即改」的脏标记。</para>
     /// </summary>
-    public sealed class FieldEditor : ObservableObject
+    public sealed class FieldEditor : ObservableObject, INumericRangeProvider
     {
         private readonly Func<int, bool> _commit;
         private string _text = "0";
@@ -26,7 +26,7 @@ namespace ShuiHuEdit.App.ViewModels.Goods
         /// <param name="min">允许下限（含）。</param>
         /// <param name="max">允许上限（含）。</param>
         /// <param name="commit">合法值回调：返回 true 表示已接受；false 表示被底层拒绝（会还原显示值）。</param>
-        /// <param name="hint">悬停提示（字段详细释义，可空）。</param>
+        /// <param name="hint">悬停提示（字段功能说明，可空）。</param>
         public FieldEditor(string label, int min, int max, Func<int, bool> commit, string hint = null)
         {
             Label = label ?? string.Empty;
@@ -39,7 +39,7 @@ namespace ShuiHuEdit.App.ViewModels.Goods
         /// <summary>字段中文标签。</summary>
         public string Label { get; private set; }
 
-        /// <summary>悬停提示：字段详细释义（偏移/含义/对预览的影响），无提示时为 null。</summary>
+        /// <summary>悬停提示：字段功能说明（无提示时为 null）；偏移/公式等技术说明见文档。</summary>
         public string Hint { get; private set; }
 
         /// <summary>允许下限（含）。</summary>
@@ -57,6 +57,9 @@ namespace ShuiHuEdit.App.ViewModels.Goods
                        Max.ToString(CultureInfo.InvariantCulture);
             }
         }
+
+        int INumericRangeProvider.Minimum { get { return Min; } }
+        int INumericRangeProvider.Maximum { get { return Max; } }
 
         /// <summary>当前已接受的数值（不在 range 内时保持上一次合法值）。</summary>
         public int Value { get { return _value; } }

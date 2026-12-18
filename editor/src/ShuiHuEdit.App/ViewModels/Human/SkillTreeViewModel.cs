@@ -158,8 +158,8 @@ namespace ShuiHuEdit.App.ViewModels.Human
         private readonly Action _onChanged;
         private readonly SkillOverlayWorkspace _workspace;
 
-        private readonly FieldEditor[] _allEditors;    // 26 项，下标与 SkillFields.All 对齐
-        private int[] _origSkill;                      // n × 26
+        private readonly FieldEditor[] _allEditors;    // 29 项，下标与 SkillFields.All 对齐
+        private int[] _origSkill;                      // n × 29
         private int _selectedIndex = -1;
         private string _overlayBaseWarningText = string.Empty;
         private string _resourceSelectionHint = string.Empty;
@@ -193,6 +193,7 @@ namespace ShuiHuEdit.App.ViewModels.Human
                 _allEditors[k] = new FieldEditor(def.Label, def.Min, def.Max,
                     delegate(int v) { return ApplyField(field, v); }, def.Tooltip);
             }
+            _allEditors[SkillFields.CategoryFieldIndex].WheelSelectionEnabled = true;
 
             for (int i = 0; i < n; i++)
             {
@@ -227,6 +228,7 @@ namespace ShuiHuEdit.App.ViewModels.Human
 
             Snapshot();
             SelectedIndex = Skills.Count > 0 ? 0 : -1;
+            RefreshCategoryChoices();
         }
 
         // ---------------------------------------------------------------- 对外数据
@@ -406,7 +408,7 @@ namespace ShuiHuEdit.App.ViewModels.Human
             }
         }
 
-        /// <summary>把选中技能的 26 个字段回填到编辑单元（不触发回调）。</summary>
+        /// <summary>把选中技能的 29 个字段回填到编辑单元（不触发回调）。</summary>
         private void LoadEditorValues()
         {
             bool enabled = _selectedIndex >= 0;
@@ -422,7 +424,64 @@ namespace ShuiHuEdit.App.ViewModels.Human
             }
             for (int s = 0; s < Segments.Count; s++) Segments[s].RefreshNote();
             RefreshResourceChoices();
+            RefreshCategoryChoices();
             RefreshOverlayWarning();
+            RaisePropertyChanged("CategoryDescription");
+        }
+
+        /// <summary>
+        /// 类别下拉的 12 个功能标签候选（0..11）。当前基础值不在 0..11 时追加一个
+        /// 「当前值 N」兜底项，避免打开就静默丢掉非标准数据。
+        /// </summary>
+        private void RefreshCategoryChoices()
+        {
+            if (_allEditors == null || _allEditors.Length <= SkillFields.CategoryFieldIndex) return;
+            int current = _selectedIndex >= 0 ? CurrentSkillValue(SkillFields.CategoryFieldIndex) : 0;
+            var choices = new List<FieldChoice>();
+            for (int v = 0; v <= 11; v++)
+            {
+                choices.Add(new FieldChoice
+                {
+                    Value = v,
+                    Display = v.ToString(CultureInfo.InvariantCulture) + " · " + ShHuman.SkillCategoryLabel(v)
+                });
+            }
+            if (current < 0 || current > 11)
+            {
+                choices.Add(new FieldChoice
+                {
+                    Value = current,
+                    Display = "当前值 " + current.ToString(CultureInfo.InvariantCulture) + "（非标准）"
+                });
+            }
+            _allEditors[SkillFields.CategoryFieldIndex].SetChoices(choices);
+        }
+
+        /// <summary>类别说明（字段下方一行，纯功能描述；证据不足的差异保留「待确认」）。</summary>
+        public string CategoryDescription
+        {
+            get
+            {
+                if (_selectedIndex < 0) return string.Empty;
+                int cat = CurrentSkillValue(SkillFields.CategoryFieldIndex);
+                switch (cat)
+                {
+                    case 0: return "攻击；影响范围为直线。";
+                    case 1: return "攻击；影响范围为扇形（宝塔）。";
+                    case 2: return "攻击；影响范围为菱形环；施放时有固定音效。";
+                    case 3: return "攻击；影响范围为菱形环；追加攻击阶段还取决于其他字段。";
+                    case 4: return "攻击；影响范围为菱形环。";
+                    case 5:
+                    case 6: return "攻击；影响范围为直线；施放时有固定音效。";
+                    case 7: return "攻击；影响范围为菱形环；施放时有固定音效。";
+                    case 8: return "气力回复；AI 自动选技不使用；不走逐段结算。";
+                    case 9: return "体力回复；AI 自动选技不使用；不走逐段结算。";
+                    case 10: return "特殊（偷取类）；范围规则的细节仍待确认。";
+                    case 11: return "体力回复；AI 自动选技不使用；与 9 的具体差异尚未确认。";
+                    default: return "当前类别值 " + cat.ToString(CultureInfo.InvariantCulture) +
+                                    " 不在标准范围 0–11 内；请改选标准类别。";
+                }
+            }
         }
 
         /// <summary>
@@ -576,6 +635,7 @@ namespace ShuiHuEdit.App.ViewModels.Human
             RaisePropertyChanged("ChangedCount");
             RaisePropertyChanged("IsDirty");
             RaisePropertyChanged("ChangedText");
+            RaisePropertyChanged("CategoryDescription");
             if (_onChanged != null) _onChanged();
         }
 

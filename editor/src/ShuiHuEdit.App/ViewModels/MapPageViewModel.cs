@@ -132,6 +132,22 @@ namespace ShuiHuEdit.App.ViewModels
         /// <summary>是否已打开一张地图。</summary>
         public bool HasLevel { get { return _data != null && _data.Map != null; } }
 
+        /// <summary>当前地图最大格坐标（X = 宽-1）；无地图时为 0。供工具条和布阵字段的滚轮范围绑定。</summary>
+        public int MaxCellX { get { return HasLevel ? Math.Max(0, _data.Map.W - 1) : 0; } }
+
+        /// <summary>当前地图最大格坐标（Y = 高-1）；无地图时为 0。</summary>
+        public int MaxCellY { get { return HasLevel ? Math.Max(0, _data.Map.H - 1) : 0; } }
+
+        /// <summary>当前 GROUND.GRP 的最大图块编号（无地图时为 0；无 Ground 时沿用 MaxTileHint）。</summary>
+        public int MaxTileId
+        {
+            get
+            {
+                if (_data == null) return 0;
+                return _data.Ground != null ? Math.Max(0, _data.Ground.Count - 1) : ShMap.MaxTileHint;
+            }
+        }
+
         /// <summary>本关是否有 ACT（没有则布阵区只读）。</summary>
         public bool HasAct { get { return _data != null && _data.Act != null; } }
 
@@ -759,6 +775,9 @@ namespace ShuiHuEdit.App.ViewModels
             RaisePropertyChanged("UndoText");
             RaisePropertyChanged("PaletteInfo");
             RaisePropertyChanged("PalettePageCount");
+            RaisePropertyChanged("MaxCellX");
+            RaisePropertyChanged("MaxCellY");
+            RaisePropertyChanged("MaxTileId");
         }
 
         private void RebuildRows()

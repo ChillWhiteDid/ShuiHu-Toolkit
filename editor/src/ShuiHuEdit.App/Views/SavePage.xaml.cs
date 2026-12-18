@@ -42,6 +42,8 @@ namespace ShuiHuEdit.App.Views
             DataContext = _vm;
             _vm.DataChanged += OnViewModelDataChanged;
             Loaded += OnPageLoaded;
+            InitializeNumericWheel();
+            AddHandler(NumericWheel.ValueChangedEvent, new RoutedEventHandler(OnNumericWheelValueChanged));
         }
 
         // ---------------------------------------------------------------- IPage 生命周期
@@ -383,6 +385,57 @@ namespace ShuiHuEdit.App.Views
             ClearInvalid(AttrExp);
             ClearInvalid(AttrExpNext);
             ClearInvalid(AttrMove);
+
+            // 当前生命 / 气力还受各自上限约束：滚轮范围跟随当前选中角色，避免滚到上限以外。
+            int hpMax = 0;
+            int mpMax = 0;
+            if (_vm.SelectedUnit != null)
+            {
+                hpMax = _vm.SelectedUnit.F[(int)ShField.HpMax];
+                mpMax = _vm.SelectedUnit.F[(int)ShField.MpMax];
+            }
+            NumericWheel.SetRange(AttrHp, 0, Math.Min(hpMax, SaveFields.Max(ShField.Hp)));
+            NumericWheel.SetRange(AttrMp, 0, Math.Min(mpMax, SaveFields.Max(ShField.Mp)));
+        }
+
+        /// <summary>
+        /// 存档页数值框的滚轮范围与提交桥。AttrBox 样式已统一挂 NumericWheel；
+        /// 这里补各字段上下界，并监听 ValueChanged 走原有 CommitAttribute / CommitMoneyLevel。
+        /// </summary>
+        private void InitializeNumericWheel()
+        {
+            NumericWheel.SetRange(LevelBox, 0, NamesData.LevelSlotCount - 1);
+            NumericWheel.SetRange(MoneyBox, 0, uint.MaxValue);
+            SetFieldWheelRange(AttrLevel, ShField.Level);
+            SetFieldWheelRange(AttrHp, ShField.Hp);
+            SetFieldWheelRange(AttrHpMax, ShField.HpMax);
+            SetFieldWheelRange(AttrMp, ShField.Mp);
+            SetFieldWheelRange(AttrMpMax, ShField.MpMax);
+            SetFieldWheelRange(AttrAtk, ShField.Atk);
+            SetFieldWheelRange(AttrDef, ShField.Def);
+            SetFieldWheelRange(AttrHit, ShField.Hit);
+            SetFieldWheelRange(AttrAgi, ShField.Agi);
+            SetFieldWheelRange(AttrCrit, ShField.Crit);
+            SetFieldWheelRange(AttrExp, ShField.Exp);
+            SetFieldWheelRange(AttrExpNext, ShField.ExpNext);
+            SetFieldWheelRange(AttrMove, ShField.Move);
+        }
+
+        private static void SetFieldWheelRange(TextBox box, ShField field)
+        {
+            int min = field == ShField.Level ? 1 : 0;
+            NumericWheel.SetRange(box, min, SaveFields.Max(field));
+        }
+
+        private void OnNumericWheelValueChanged(object sender, RoutedEventArgs e)
+        {
+            TextBox tb = e.OriginalSource as TextBox;
+            if (tb == null) tb = e.Source as TextBox;
+            if (tb == null) return;
+            if (ReferenceEquals(tb, LevelBox) || ReferenceEquals(tb, MoneyBox))
+                CommitMoneyLevel(tb);
+            else
+                CommitAttribute(tb);
         }
 
         /// <summary>不要在用户正在输入时覆盖文本（失焦后正常刷新）。</summary>

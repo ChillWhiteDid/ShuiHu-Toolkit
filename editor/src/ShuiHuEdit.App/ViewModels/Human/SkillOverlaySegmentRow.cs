@@ -26,7 +26,7 @@ namespace ShuiHuEdit.App.ViewModels.Human
             Fx = new FieldEditor(
                 "本段 fx", 0, 255,
                 delegate(int v) { return CommitFx(v); },
-                "本段专用特效编号（0 = 无特效；可引用原版 1..60 或新增特效）。未勾选时继承有效特效号。");
+                "本段单独使用的特效编号；0 = 无特效。未勾选时继承整招特效。");
         }
 
         public string Title { get; private set; }
@@ -81,7 +81,7 @@ namespace ShuiHuEdit.App.ViewModels.Human
             InheritText = "继承 " + inherited.ToString(CultureInfo.InvariantCulture) +
                           (inherited == 0 ? "（无特效）" : string.Empty);
             ToolTip = string.Format(CultureInfo.InvariantCulture,
-                "未勾选继承有效特效 {0}（顶层 effect 覆盖或基础 SE）；勾选后本段使用专用 fx（0 = 无特效，可引用原版或新增特效编号）。",
+                "未勾选时继承整招特效 {0}；勾选后本段使用自己的 fx 值（0 = 无特效）。",
                 inherited);
             RaisePropertyChanged("IsOverridden");
         }

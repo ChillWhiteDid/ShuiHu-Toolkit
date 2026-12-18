@@ -41,6 +41,7 @@
             </Setter>
         </Style>
         <Style x:Key="FieldBox" TargetType="{x:Type TextBox}" BasedOn="{StaticResource {x:Type TextBox}}">
+            <Setter Property="infra:NumericWheel.IsEnabled" Value="True" />
             <Style.Triggers>
                 <DataTrigger Binding="{Binding IsError}" Value="True">
                     <Setter Property="BorderBrush" Value="{StaticResource Brush.Danger}" />
@@ -189,7 +190,7 @@
                     <ToggleButton x:Name="BaseTabButton" Content="基础修改"
                                   Style="{StaticResource LayerTab}" IsChecked="True"
                                   Click="OnLayerTabClick"
-                                  ToolTip="基础修改：编辑技能原始 58 B 字段与段表；动作块/特效号仅选择原版资源" />
+                                  ToolTip="基础修改：编辑技能基础参数与段表；动作块/特效号只能选择原版资源" />
                     <ToggleButton x:Name="OverlayTabButton" Content="拓展修改"
                                   Style="{StaticResource LayerTab}" Margin="6,0,0,0"
                                   Click="OnLayerTabClick"
@@ -231,14 +232,15 @@
                                                      Text="{Binding Text, UpdateSourceTrigger=LostFocus}"
                                                      ToolTip="{Binding Hint}"
                                                      KeyDown="OnFieldKeyDown" />
-                                            <ComboBox Width="118"
+                                            <ComboBox Width="160"
                                                       IsEnabled="{Binding IsEnabled}"
                                                       IsSynchronizedWithCurrentItem="False"
                                                       Visibility="{Binding HasChoices, Converter={StaticResource BoolToVis}}"
                                                       ItemsSource="{Binding Choices}"
                                                       SelectedItem="{Binding SelectedChoice, Mode=TwoWay}"
                                                       DisplayMemberPath="Display"
-                                                      ToolTip="{Binding Hint}" />
+                                                      ToolTip="{Binding Hint}"
+                                                      PreviewMouseWheel="OnFieldComboPreviewMouseWheel" />
                                             <TextBlock Text="{Binding RangeText}" Style="{StaticResource Text.Faint}"
                                                        Width="48" Margin="4,0,0,0" VerticalAlignment="Center"
                                                        Visibility="{Binding IsNumericInput, Converter={StaticResource BoolToVis}}"
@@ -247,6 +249,10 @@
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
+                            <TextBlock Style="{StaticResource Text.Faint}" TextWrapping="Wrap" Margin="0,6,8,0"
+                                       Visibility="{Binding HasSelection, Converter={StaticResource BoolToVis}}">
+                                <Run Text="类别说明：" /><Run Text="{Binding CategoryDescription, Mode=OneWay}" />
+                            </TextBlock>
                             <TextBlock Style="{StaticResource Text.Faint}" TextWrapping="Wrap" Margin="0,6,0,0"
                                        Text="{Binding ResourceSelectionHint}" />
                         </StackPanel>
@@ -273,6 +279,8 @@
                                                 <TextBlock Text="触发帧" Style="{StaticResource SegLabel}"
                                                            ToolTip="{Binding Frame.Hint}" />
                                                 <TextBox Style="{StaticResource FieldBox}" Width="54"
+                                                         infra:NumericWheel.Minimum="0"
+                                                         infra:NumericWheel.Maximum="9999"
                                                          Text="{Binding Frame.Text, UpdateSourceTrigger=LostFocus}"
                                                          ToolTip="{Binding Frame.Hint}"
                                                          KeyDown="OnFieldKeyDown" />
@@ -281,6 +289,8 @@
                                                 <TextBlock Text="倍率%" Style="{StaticResource SegLabel}"
                                                            ToolTip="{Binding Rate.Hint}" />
                                                 <TextBox Style="{StaticResource FieldBox}" Width="54"
+                                                         infra:NumericWheel.Minimum="0"
+                                                         infra:NumericWheel.Maximum="9999"
                                                          Text="{Binding Rate.Text, UpdateSourceTrigger=LostFocus}"
                                                          ToolTip="{Binding Rate.Hint}"
                                                          KeyDown="OnFieldKeyDown" />
@@ -289,6 +299,8 @@
                                                 <TextBlock Text="方向" Style="{StaticResource SegLabel}"
                                                            ToolTip="{Binding Dir.Hint}" />
                                                 <TextBox Style="{StaticResource FieldBox}" Width="46"
+                                                         infra:NumericWheel.Minimum="0"
+                                                         infra:NumericWheel.Maximum="3"
                                                          Text="{Binding Dir.Text, UpdateSourceTrigger=LostFocus}"
                                                          ToolTip="{Binding Dir.Hint}"
                                                          KeyDown="OnFieldKeyDown" />
@@ -401,7 +413,7 @@
                 <Button x:Name="BtnEffectPreview" Content="效果预览" Width="100" Click="OnPreviewEffectClick"
                         ToolTip="在当前标签页内展开技能效果预览；预览只读不写盘" />
                 <Button Content="整条导入…" Width="100" Margin="8,0,0,0" Click="OnImportClick"
-                        ToolTip="选择源职业的技能，把它的 58 B 整条覆盖到当前选中的技能（只改内存，落盘回页面）" />
+                        ToolTip="选择源职业的技能，把它的整条技能数值覆盖到当前选中的技能（只改内存，落盘回页面）" />
                 <Button Content="还原技能修改" Width="120" Margin="8,0,0,0" Click="OnResetClick"
                         ToolTip="把技能子项恢复成本页载入时的样子（只影响内存）" />
             </StackPanel>

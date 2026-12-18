@@ -331,6 +331,31 @@ namespace ShuiHuEdit.Core
             }
         }
 
+        /// <summary>
+        /// 技能类别（子项 +0x02，0..11）的中文功能标签；非法值返回「未知类别」。
+        /// <para>标签描述该类别的主要行为（范围形状 / 回复 / 特殊）；更细的音效、AI 与待确认项见
+        /// <c>doc\editor\技能字段表.md</c> 与逆向报告 4.33.19 节。</para>
+        /// </summary>
+        public static string SkillCategoryLabel(int cat)
+        {
+            switch (cat)
+            {
+                case 0:
+                case 5:
+                case 6: return "攻击（直线）";
+                case 1: return "攻击（扇形/宝塔）";
+                case 2:
+                case 3:
+                case 4:
+                case 7: return "攻击（菱形环）";
+                case 8: return "气力回复";
+                case 9:
+                case 11: return "体力回复";
+                case 10: return "特殊（偷取类）";
+                default: return "未知类别";
+            }
+        }
+
         /// <summary>字段英文 key（旧 <c>sh_human_field_key</c>；非法字段返回空串）。</summary>
         public static string FieldKey(HumanField f)
         {

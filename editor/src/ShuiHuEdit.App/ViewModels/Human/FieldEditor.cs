@@ -24,7 +24,7 @@ namespace ShuiHuEdit.App.ViewModels.Human
     /// <para>校验策略与道具页一致：绑定走 <c>TextBox.Text</c> 的默认 LostFocus 触发器，失焦时解析 + 范围检查；
     /// 非法输入**不写数据**，把显示值还原成上一个合法值并置 <see cref="IsError"/>（模板用主题 <c>Brush.Danger</c> 描边）。</para>
     /// </summary>
-    public sealed class FieldEditor : ObservableObject
+    public sealed class FieldEditor : ObservableObject, INumericRangeProvider
     {
         private readonly Func<int, bool> _commit;
         private readonly ObservableCollection<FieldChoice> _choices = new ObservableCollection<FieldChoice>();
@@ -40,7 +40,7 @@ namespace ShuiHuEdit.App.ViewModels.Human
         /// <param name="min">允许下限（含）。</param>
         /// <param name="max">允许上限（含）。</param>
         /// <param name="commit">合法值回调：返回 true 表示已接受；false 表示被底层拒绝（会还原显示值）。</param>
-        /// <param name="hint">悬停提示（字段详细释义，可空）。</param>
+        /// <param name="hint">悬停提示（字段功能说明，可空）。</param>
         public FieldEditor(string label, int min, int max, Func<int, bool> commit, string hint = null)
         {
             Label = label ?? string.Empty;
@@ -53,7 +53,7 @@ namespace ShuiHuEdit.App.ViewModels.Human
         /// <summary>字段中文标签。</summary>
         public string Label { get; private set; }
 
-        /// <summary>悬停提示：字段详细释义（偏移/含义/对预览的影响），无提示时为 null。</summary>
+        /// <summary>悬停提示：字段功能说明（无提示时为 null）；偏移/公式等技术说明见文档。</summary>
         public string Hint { get; private set; }
 
         /// <summary>允许下限（含）。</summary>
@@ -103,6 +103,12 @@ namespace ShuiHuEdit.App.ViewModels.Human
 
         /// <summary>下拉输入的反面：模板用它决定显示 TextBox 还是 ComboBox。</summary>
         public bool IsNumericInput { get { return !_hasChoices; } }
+
+        /// <summary>获得焦点时滚轮是否切换下拉候选（类别下拉使用）。</summary>
+        public bool WheelSelectionEnabled { get; set; }
+
+        int INumericRangeProvider.Minimum { get { return Min; } }
+        int INumericRangeProvider.Maximum { get { return Max; } }
 
         /// <summary>下拉候选（仅 <see cref="HasChoices"/> 为 true 时使用）。</summary>
         public ObservableCollection<FieldChoice> Choices { get { return _choices; } }

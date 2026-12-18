@@ -27,6 +27,7 @@
             <Setter Property="Margin" Value="0,2" />
             <Setter Property="Padding" Value="6,2" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="infra:NumericWheel.IsEnabled" Value="True" />
         </Style>
         <Style x:Key="SmallButton" TargetType="{x:Type Button}" BasedOn="{StaticResource {x:Type Button}}">
             <Setter Property="Height" Value="26" />
@@ -244,17 +245,17 @@
                                 <TextBlock Grid.Row="0" Grid.Column="0" Text="关卡"
                                            Style="{StaticResource Text.FieldLabel}" />
                                 <TextBox Grid.Row="0" Grid.Column="1" x:Name="LevelBox" Tag="level"
-                                         Style="{StaticResource AttrBox}" ToolTip="存档头 u16 @ 13；0..75"
+                                         Style="{StaticResource AttrBox}" ToolTip="当前关卡号（0–75）"
                                          LostFocus="MoneyLevelBox_LostFocus" KeyDown="MoneyLevelBox_KeyDown"
                                          GotFocus="AttrBox_GotFocus" />
                                 <TextBlock Grid.Row="0" Grid.Column="2" Text="{Binding LevelNameText}"
                                            VerticalAlignment="Center" Margin="8,0,0,0"
-                                           ToolTip="关卡号对应的地图基名（来自内嵌关卡表）" />
+                                           ToolTip="当前关卡对应的地图名" />
 
                                 <TextBlock Grid.Row="1" Grid.Column="0" Text="金钱"
                                            Style="{StaticResource Text.FieldLabel}" />
                                 <TextBox Grid.Row="1" Grid.Column="1" x:Name="MoneyBox" Tag="money"
-                                         Style="{StaticResource AttrBox}" ToolTip="金钱 u32 @ 0x1B（0..4294967295）"
+                                         Style="{StaticResource AttrBox}" ToolTip="金钱（0–4294967295）"
                                          LostFocus="MoneyLevelBox_LostFocus" KeyDown="MoneyLevelBox_KeyDown"
                                          GotFocus="AttrBox_GotFocus" />
                                 <TextBlock Grid.Row="1" Grid.Column="2" Text="u32 · 0..4294967295"
@@ -371,7 +372,7 @@
                                                    VerticalAlignment="Center" Margin="6,0,0,0" />
                                         <TextBlock Grid.Column="3" Text="{Binding AtkBonusText}"
                                                    Style="{StaticResource HintText}" VerticalAlignment="Center"
-                                                   HorizontalAlignment="Right" ToolTip="前 3 个装备槽的攻击缓存之和（对应游戏 FUN_00408540 只循环 3 槽）" />
+                                                   HorizontalAlignment="Right" ToolTip="前 3 个装备槽提供的攻击加成之和" />
                                     </Grid>
                                     <Grid Height="34">
                                         <Grid.ColumnDefinitions>
@@ -388,7 +389,7 @@
                                                    VerticalAlignment="Center" Margin="6,0,0,0" />
                                         <TextBlock Grid.Column="3" Text="{Binding DefBonusText}"
                                                    Style="{StaticResource HintText}" VerticalAlignment="Center"
-                                                   HorizontalAlignment="Right" ToolTip="前 3 个装备槽的防御缓存之和" />
+                                                   HorizontalAlignment="Right" ToolTip="前 3 个装备槽提供的防御加成之和" />
                                     </Grid>
                                 </StackPanel>
 
@@ -469,7 +470,7 @@
                                         <TextBox Grid.Column="1" x:Name="AttrMove" Tag="move"
                                                  Style="{StaticResource AttrBox}" LostFocus="AttrBox_LostFocus"
                                                  KeyDown="AttrBox_KeyDown" GotFocus="AttrBox_GotFocus"
-                                                 ToolTip="移动是派生值；改它时 Core 会同步折算 rel+36 加成与 rel+76 剩余移动力" />
+                                                 ToolTip="移动力是派生值；修改时会同步调整移动力加成与剩余移动力" />
                                         <TextBlock Grid.Column="2" Text="≤255" Style="{StaticResource HintText}"
                                                    VerticalAlignment="Center" Margin="6,0,0,0" />
                                     </Grid>

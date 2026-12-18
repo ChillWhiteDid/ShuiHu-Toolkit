@@ -11,6 +11,7 @@
     -->
     <infra:PageBase.Resources>
         <Style x:Key="FieldBox" TargetType="{x:Type TextBox}" BasedOn="{StaticResource {x:Type TextBox}}">
+            <Setter Property="infra:NumericWheel.IsEnabled" Value="True" />
             <Style.Triggers>
                 <DataTrigger Binding="{Binding IsError}" Value="True">
                     <Setter Property="BorderBrush" Value="{StaticResource Brush.Danger}" />

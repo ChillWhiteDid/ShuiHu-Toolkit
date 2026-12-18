@@ -66,7 +66,7 @@
                     <ComboBox x:Name="CmbSegment" Width="148" Visibility="Collapsed"
                               IsSynchronizedWithCurrentItem="False"
                               SelectionChanged="OnSegmentChanged"
-                              ToolTip="逐段 fx 预览：切换要查看的技能段（0 基段号 → 界面 1..5）" />
+                              ToolTip="逐段 fx 预览：切换要查看的技能段" />
                 </StackPanel>
             </WrapPanel>
             <TextBlock x:Name="TxtFrame" Style="{StaticResource Text.Dim}"

@@ -186,14 +186,20 @@
                         ToolTip="编辑当前关卡的 .PAB：A/B/C 头、对话/结局文本、回合上限、BGM/SE、条件查看" />
 
                 <TextBlock Text="X" Style="{StaticResource Text.FieldLabel}" Margin="0,0,3,0" />
-                <TextBox x:Name="LocateXBox" Width="46" Height="28" Margin="0,0,6,0" ToolTip="格 X（0..地图宽-1）" />
+                <TextBox x:Name="LocateXBox" Width="46" Height="28" Margin="0,0,6,0" ToolTip="格 X（0..地图宽-1）"
+                         infra:NumericWheel.IsEnabled="True"
+                         infra:NumericWheel.Minimum="0" infra:NumericWheel.Maximum="{Binding MaxCellX}" />
                 <TextBlock Text="Y" Style="{StaticResource Text.FieldLabel}" Margin="0,0,3,0" />
-                <TextBox x:Name="LocateYBox" Width="46" Height="28" Margin="0,0,4,0" ToolTip="格 Y（0..地图高-1）" />
+                <TextBox x:Name="LocateYBox" Width="46" Height="28" Margin="0,0,4,0" ToolTip="格 Y（0..地图高-1）"
+                         infra:NumericWheel.IsEnabled="True"
+                         infra:NumericWheel.Minimum="0" infra:NumericWheel.Maximum="{Binding MaxCellY}" />
                 <Button x:Name="LocateBtn" Content="定位" Width="56" Height="28" Margin="0,0,12,0" Click="Locate_Click" />
 
                 <TextBlock Text="tileId" Style="{StaticResource Text.FieldLabel}" Margin="0,0,4,0" />
                 <TextBox x:Name="TileInputBox" Width="64" Height="28" Margin="0,0,4,0"
-                         ToolTip="地面图块 id（1..GROUND.GRP 条目数，0=空）；写到「当前格」" />
+                         ToolTip="地面图块编号（0 = 空）；写入当前格"
+                         infra:NumericWheel.IsEnabled="True"
+                         infra:NumericWheel.Minimum="0" infra:NumericWheel.Maximum="{Binding MaxTileId}" />
                 <Button x:Name="ApplyTileBtn" Content="设置图块" Width="82" Height="28" Margin="0,0,12,0" Click="ApplyTile_Click" />
 
                 <TextBlock Text="{Binding PaintTileText}" Style="{StaticResource Text.Faint}" VerticalAlignment="Center" />
@@ -373,7 +379,7 @@
                                           ItemsSource="{Binding UnitTypeChoices}"
                                           SelectedValuePath="Id" DisplayMemberPath="Text"
                                           SelectedValue="{Binding NewUnitType, Mode=TwoWay}"
-                                          ToolTip="要新增的单位类型（HUMAN/MAN 职业索引）" />
+                                          ToolTip="要新增的单位类型" />
                                 <Button x:Name="AddBtn" Content="新增单位" Width="80" Height="24" Margin="6,0,0,0"
                                         Click="Add_Click" />
                             </StackPanel>
@@ -390,7 +396,9 @@
                 <WrapPanel x:Name="FieldsPanel" Grid.Row="1" Margin="0,6,0,8" IsEnabled="{Binding HasSelection}">
                     <StackPanel Orientation="Horizontal" Margin="0,0,16,4">
                         <TextBlock Text="类型" Style="{StaticResource Text.FieldLabel}" Margin="0,0,3,0" />
-                        <TextBox Width="48" Height="26" ToolTip="类型 id（= HUMAN.HUM 职业索引 / MAN 形象类，0..65535）"
+                        <TextBox Width="48" Height="26" ToolTip="类型编号（0–65535）：决定单位的职业与形象"
+                                 infra:NumericWheel.IsEnabled="True"
+                                 infra:NumericWheel.Minimum="0" infra:NumericWheel.Maximum="65535"
                                  Text="{Binding SelectedRow.Type, UpdateSourceTrigger=PropertyChanged, ValidatesOnDataErrors=True}" />
                         <TextBlock Text="{Binding SelectedRow.TypeText}" Width="110" Margin="6,0,0,0" TextTrimming="CharacterEllipsis"
                                    Foreground="{StaticResource Brush.TextDim}" VerticalAlignment="Center" />
@@ -402,15 +410,24 @@
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Margin="0,0,16,4">
                         <TextBlock Text="X" Style="{StaticResource Text.FieldLabel}" Margin="0,0,3,0" />
-                        <TextBox Width="46" Height="26" Text="{Binding SelectedRow.X, UpdateSourceTrigger=PropertyChanged, ValidatesOnDataErrors=True}" />
+                        <TextBox Width="46" Height="26"
+                                 infra:NumericWheel.IsEnabled="True"
+                                 infra:NumericWheel.Minimum="0" infra:NumericWheel.Maximum="{Binding MaxCellX}"
+                                 Text="{Binding SelectedRow.X, UpdateSourceTrigger=PropertyChanged, ValidatesOnDataErrors=True}" />
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Margin="0,0,16,4">
                         <TextBlock Text="Y" Style="{StaticResource Text.FieldLabel}" Margin="0,0,3,0" />
-                        <TextBox Width="46" Height="26" Text="{Binding SelectedRow.Y, UpdateSourceTrigger=PropertyChanged, ValidatesOnDataErrors=True}" />
+                        <TextBox Width="46" Height="26"
+                                 infra:NumericWheel.IsEnabled="True"
+                                 infra:NumericWheel.Minimum="0" infra:NumericWheel.Maximum="{Binding MaxCellY}"
+                                 Text="{Binding SelectedRow.Y, UpdateSourceTrigger=PropertyChanged, ValidatesOnDataErrors=True}" />
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Margin="0,0,16,4">
                         <TextBlock Text="等级" Style="{StaticResource Text.FieldLabel}" Margin="0,0,3,0" />
-                        <TextBox Width="46" Height="26" Text="{Binding SelectedRow.Level, UpdateSourceTrigger=PropertyChanged, ValidatesOnDataErrors=True}" />
+                        <TextBox Width="46" Height="26"
+                                 infra:NumericWheel.IsEnabled="True"
+                                 infra:NumericWheel.Minimum="0" infra:NumericWheel.Maximum="60"
+                                 Text="{Binding SelectedRow.Level, UpdateSourceTrigger=PropertyChanged, ValidatesOnDataErrors=True}" />
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Margin="0,0,16,4">
                         <TextBlock Text="动作" Style="{StaticResource Text.FieldLabel}" Margin="0,0,3,0" />
@@ -419,7 +436,10 @@
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Margin="0,0,16,4">
                         <TextBlock Text="标志" Style="{StaticResource Text.FieldLabel}" Margin="0,0,3,0" />
-                        <TextBox Width="40" Height="26" Text="{Binding SelectedRow.Flag, UpdateSourceTrigger=PropertyChanged, ValidatesOnDataErrors=True}" />
+                        <TextBox Width="40" Height="26"
+                                 infra:NumericWheel.IsEnabled="True"
+                                 infra:NumericWheel.Minimum="0" infra:NumericWheel.Maximum="1"
+                                 Text="{Binding SelectedRow.Flag, UpdateSourceTrigger=PropertyChanged, ValidatesOnDataErrors=True}" />
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Margin="0,0,16,4">
                         <TextBlock Text="朝向" Style="{StaticResource Text.FieldLabel}" Margin="0,0,3,0" />
@@ -428,7 +448,9 @@
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Margin="0,0,16,4">
                         <TextBlock Text="单位号" Style="{StaticResource Text.FieldLabel}" Margin="0,0,3,0" />
-                        <TextBox Width="52" Height="26" ToolTip="记录 +2（PAB 脚本 0x0C 的 ≥1000 编号用）"
+                        <TextBox Width="52" Height="26" ToolTip="单位号（供 PAB 脚本引用）"
+                                 infra:NumericWheel.IsEnabled="True"
+                                 infra:NumericWheel.Minimum="0" infra:NumericWheel.Maximum="65535"
                                  Text="{Binding SelectedRow.UnitNo, UpdateSourceTrigger=PropertyChanged, ValidatesOnDataErrors=True}" />
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Margin="0,0,16,4">

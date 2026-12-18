@@ -6,9 +6,11 @@ using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using ShuiHuEdit.App.Infrastructure;
 using ShuiHuEdit.App.ViewModels;
 using ShuiHuEdit.App.Views;
 using ShuiHuEdit.App.Views.Human;
@@ -161,12 +163,23 @@ namespace ShuiHuEdit.App
                     dlg.Close();
                     sb.AppendLine("dialog OK : 写入预览 " + dw + "x" + dh + " → " + dlgPath);
 
-                    // 技能字段 tooltip 自检：29 个字段（14 标量 + 5 段 × 3）都必须有释义
+                    // 技能字段 tooltip 自检：29 个字段（14 标量 + 5 段 × 3）都必须有功能说明，且不得含技术标记
                     int withHint = 0;
+                    string[] techMarkers = { "+0x", "FUN_", "u8", "u16", "s16", "u32" };
                     for (int k = 0; k < ViewModels.Human.SkillFields.Count; k++)
                     {
                         string tip = ViewModels.Human.SkillFields.All[k].Tooltip;
-                        if (!string.IsNullOrWhiteSpace(tip)) withHint++;
+                        if (string.IsNullOrWhiteSpace(tip)) continue;
+                        withHint++;
+                        for (int m = 0; m < techMarkers.Length; m++)
+                        {
+                            if (tip.IndexOf(techMarkers[m], StringComparison.Ordinal) >= 0)
+                            {
+                                throw new InvalidOperationException(
+                                    "技能字段 tooltip 仍含技术标记 " + techMarkers[m] + "：" +
+                                    ViewModels.Human.SkillFields.All[k].Label);
+                            }
+                        }
                     }
                     if (withHint != ViewModels.Human.SkillFields.Count)
                     {
@@ -174,7 +187,7 @@ namespace ShuiHuEdit.App
                             "技能字段 tooltip 缺失：" + withHint + "/" + ViewModels.Human.SkillFields.Count);
                     }
                     sb.AppendLine("tooltip OK : " + withHint + "/" + ViewModels.Human.SkillFields.Count +
-                                  " 个技能字段均有释义（示例「范围半径」：" +
+                                  " 个技能字段均有功能说明（无技术标记；示例「范围半径」：" +
                                   ViewModels.Human.SkillFields.All[10].Tooltip + "）");
 
                     // PAB 编辑器窗口离屏自检：验证 XAML、解析、段/记录列表构造（不写盘）。
@@ -195,6 +208,12 @@ namespace ShuiHuEdit.App
                         pabWin.Show();
                         Pump();
                         pabWin.UpdateLayout();
+                        TextBox pabA = pabWin.FindName("HeaderABox") as TextBox;
+                        TextBox pabB = pabWin.FindName("HeaderBBox") as TextBox;
+                        TextBox pabC = pabWin.FindName("HeaderCBox") as TextBox;
+                        CheckWheelRange(pabA, 0, 65535, "PAB A");
+                        CheckWheelRange(pabB, 0, 65535, "PAB B");
+                        CheckWheelRange(pabC, 0, 65535, "PAB C");
                         int pw = (int)Math.Round(pabWin.ActualWidth);
                         int ph = (int)Math.Round(pabWin.ActualHeight);
                         if (pw <= 0 || ph <= 0) throw new InvalidOperationException("PAB 窗口尺寸非法：" + pw + "x" + ph);
@@ -463,6 +482,214 @@ namespace ShuiHuEdit.App
                             }
                             else
                             {
+                                // 类别下拉：12 个功能标签 + 当前值兜底 + 选中说明；用真实 ComboBox 选择回写再还原。
+                                ViewModels.Human.FieldEditor catEditor =
+                                    baseVm.Fields[ViewModels.Human.SkillFields.CategoryFieldIndex];
+                                if (!catEditor.HasChoices || catEditor.IsNumericInput || !catEditor.WheelSelectionEnabled)
+                                    throw new InvalidOperationException("技能类别没有切到带滚轮切换的下拉框");
+                                if (catEditor.Choices.Count < 12)
+                                    throw new InvalidOperationException("技能类别候选不足 12 项：" + catEditor.Choices.Count);
+                                for (int v = 0; v <= 11; v++)
+                                {
+                                    ViewModels.Human.FieldChoice choice =
+                                        catEditor.Choices.FirstOrDefault(c => c.Value == v);
+                                    if (choice == null)
+                                        throw new InvalidOperationException("技能类别缺少候选 " + v);
+                                    string expected = v + " · " + ShHuman.SkillCategoryLabel(v);
+                                    if (!string.Equals(choice.Display, expected, StringComparison.Ordinal))
+                                        throw new InvalidOperationException(
+                                            "技能类别候选文案不符：" + choice.Display + "（应为 " + expected + "）");
+                                }
+                                int currentCategory = baseVm.Human.SkillCat(baseVm.ClassIndex, baseVm.SelectedIndex);
+                                if (catEditor.SelectedChoice == null || catEditor.SelectedChoice.Value != currentCategory)
+                                    throw new InvalidOperationException("技能类别下拉未选中当前值 " + currentCategory);
+
+                                ComboBox catCombo =
+                                    FindVisualChildByDataContext<ComboBox>(window, catEditor);
+                                if (catCombo == null)
+                                    throw new InvalidOperationException("找不到技能类别的下拉框控件");
+                                if (catCombo.Items.Count != catEditor.Choices.Count)
+                                    throw new InvalidOperationException("技能类别下拉控件与 VM 候选数不同步");
+                                if (!ReferenceEquals(catCombo.SelectedItem, catEditor.SelectedChoice))
+                                    throw new InvalidOperationException("技能类别下拉控件当前选中项与 VM 不同步");
+
+                                if (currentCategory >= 0 && currentCategory <= 11)
+                                {
+                                    int[] targetValues = { 8, 10, 3 };
+                                    string[] targetHints = { "气力回复", "待确认", "追加攻击阶段" };
+                                    for (int k = 0; k < targetValues.Length; k++)
+                                    {
+                                        int targetIndex = -1;
+                                        for (int i = 0; i < catEditor.Choices.Count; i++)
+                                        {
+                                            if (catEditor.Choices[i].Value != targetValues[k]) continue;
+                                            targetIndex = i;
+                                            break;
+                                        }
+                                        if (targetIndex < 0)
+                                            throw new InvalidOperationException("技能类别找不到候选 " + targetValues[k]);
+                                        catCombo.SelectedIndex = targetIndex;
+                                        Pump();
+                                        if (baseVm.Human.SkillCat(baseVm.ClassIndex, baseVm.SelectedIndex) != targetValues[k] ||
+                                            catEditor.Value != targetValues[k])
+                                            throw new InvalidOperationException(
+                                                "技能类别下拉选择没有提交到数据：" + targetValues[k]);
+                                        if (baseVm.CategoryDescription.IndexOf(targetHints[k], StringComparison.Ordinal) < 0)
+                                            throw new InvalidOperationException(
+                                                "技能类别说明缺少预期内容：" + targetHints[k] + " / " +
+                                                baseVm.CategoryDescription);
+                                    }
+
+                                    int restoreIndex = -1;
+                                    for (int i = 0; i < catEditor.Choices.Count; i++)
+                                    {
+                                        if (catEditor.Choices[i].Value != currentCategory) continue;
+                                        restoreIndex = i;
+                                        break;
+                                    }
+                                    if (restoreIndex < 0)
+                                        throw new InvalidOperationException("技能类别找不到原始值 " + currentCategory);
+                                    catCombo.SelectedIndex = restoreIndex;
+                                    Pump();
+                                    if (baseVm.Human.SkillCat(baseVm.ClassIndex, baseVm.SelectedIndex) != currentCategory ||
+                                        baseVm.ChangedCount != 0)
+                                        throw new InvalidOperationException("技能类别测试后未还原为原始值/无修改状态");
+                                }
+
+                                // 类别下拉滚轮：未聚焦不改；聚焦后向下=下一项、向上=上一项；到首尾不循环。
+                                Keyboard.ClearFocus();
+                                Pump();
+                                int wheelOriginal = baseVm.Human.SkillCat(baseVm.ClassIndex, baseVm.SelectedIndex);
+                                RaisePreviewMouseWheel(catCombo, -120);
+                                Pump();
+                                if (baseVm.Human.SkillCat(baseVm.ClassIndex, baseVm.SelectedIndex) != wheelOriginal)
+                                    throw new InvalidOperationException("类别下拉框未聚焦时滚轮仍改动了类别");
+
+                                window.Activate();
+                                Pump();
+                                catCombo.Focus();
+                                Keyboard.Focus(catCombo);
+                                Pump();
+                                if (catCombo.IsKeyboardFocusWithin)
+                                {
+                                    catCombo.SelectedIndex = 0;
+                                    Pump();
+                                    RaisePreviewMouseWheel(catCombo, 120);
+                                    Pump();
+                                    if (catCombo.SelectedIndex != 0 ||
+                                        baseVm.Human.SkillCat(baseVm.ClassIndex, baseVm.SelectedIndex) != 0)
+                                        throw new InvalidOperationException("类别下拉框向上越过了第一项");
+
+                                    int lastIndex = catCombo.Items.Count - 1;
+                                    catCombo.SelectedIndex = lastIndex;
+                                    Pump();
+                                    RaisePreviewMouseWheel(catCombo, -120);
+                                    Pump();
+                                    if (catCombo.SelectedIndex != lastIndex ||
+                                        baseVm.Human.SkillCat(baseVm.ClassIndex, baseVm.SelectedIndex) !=
+                                        catEditor.Choices[lastIndex].Value)
+                                        throw new InvalidOperationException("类别下拉框向下越过了最后一项");
+
+                                    catCombo.SelectedIndex = 4;
+                                    Pump();
+                                    RaisePreviewMouseWheel(catCombo, -120);
+                                    Pump();
+                                    if (catCombo.SelectedIndex != 5 ||
+                                        baseVm.Human.SkillCat(baseVm.ClassIndex, baseVm.SelectedIndex) !=
+                                        catEditor.Choices[5].Value)
+                                        throw new InvalidOperationException("类别下拉框滚轮向下没有切到下一项");
+                                    RaisePreviewMouseWheel(catCombo, 120);
+                                    Pump();
+                                    if (catCombo.SelectedIndex != 4 ||
+                                        baseVm.Human.SkillCat(baseVm.ClassIndex, baseVm.SelectedIndex) !=
+                                        catEditor.Choices[4].Value)
+                                        throw new InvalidOperationException("类别下拉框滚轮向上没有切回上一项");
+
+                                    int originalIndex = -1;
+                                    for (int i = 0; i < catEditor.Choices.Count; i++)
+                                    {
+                                        if (catEditor.Choices[i].Value != wheelOriginal) continue;
+                                        originalIndex = i;
+                                        break;
+                                    }
+                                    catCombo.SelectedIndex = originalIndex;
+                                    Pump();
+                                    if (baseVm.Human.SkillCat(baseVm.ClassIndex, baseVm.SelectedIndex) != wheelOriginal ||
+                                        baseVm.ChangedCount != 0)
+                                        throw new InvalidOperationException("类别下拉滚轮测试后未还原");
+                                    sb.AppendLine("category wheel OK : 仅在聚焦后切换；上/下逐项、首尾不循环");
+                                }
+                                else
+                                {
+                                    sb.AppendLine("category wheel SKIP : 当前环境无法取得键盘焦点");
+                                }
+                                sb.AppendLine("category OK : 12 个功能标签下拉；当前 " + currentCategory +
+                                              "；说明「" + baseVm.CategoryDescription + "」");
+
+                                // 数值框滚轮：未聚焦不改；聚焦后 ±1；到达范围边界不再变化。
+                                if (NumericWheel.GetStepForModifiers(ModifierKeys.None) != 1 ||
+                                    NumericWheel.GetStepForModifiers(ModifierKeys.Shift) != 10 ||
+                                    NumericWheel.GetStepForModifiers(ModifierKeys.Control) != 100 ||
+                                    NumericWheel.GetStepForModifiers(ModifierKeys.Shift | ModifierKeys.Control) != 100)
+                                    throw new InvalidOperationException("数值滚轮步长不符合 1/10/100 约定");
+
+                                ViewModels.Human.FieldEditor costEditor = baseVm.Fields[4];
+                                if (!string.Equals(costEditor.Label, "气力消耗", StringComparison.Ordinal))
+                                    throw new InvalidOperationException("基础页字段顺序意外变化：" + costEditor.Label);
+                                TextBox costBox = FindVisualChildByDataContext<TextBox>(window, costEditor);
+                                if (costBox == null)
+                                    throw new InvalidOperationException("找不到气力消耗数值输入框");
+
+                                int costOriginal = baseVm.Human.SkillCost(baseVm.ClassIndex, baseVm.SelectedIndex);
+                                int costDisplayOriginal = costEditor.Value;
+                                Keyboard.ClearFocus();
+                                Pump();
+                                RaisePreviewMouseWheel(costBox, -120);
+                                Pump();
+                                if (costEditor.Value != costDisplayOriginal ||
+                                    baseVm.Human.SkillCost(baseVm.ClassIndex, baseVm.SelectedIndex) != costOriginal)
+                                    throw new InvalidOperationException("数值输入框未聚焦时滚轮仍改动了数值");
+
+                                window.Activate();
+                                Pump();
+                                costBox.Focus();
+                                Keyboard.Focus(costBox);
+                                Pump();
+                                if (costBox.IsKeyboardFocusWithin)
+                                {
+                                    int direction = costEditor.Value < costEditor.Max ? 1 : -1;
+                                    RaisePreviewMouseWheel(costBox, direction > 0 ? 120 : -120);
+                                    Pump();
+                                    int expectedCost = costOriginal + direction;
+                                    if (costEditor.Value != expectedCost ||
+                                        baseVm.Human.SkillCost(baseVm.ClassIndex, baseVm.SelectedIndex) != expectedCost)
+                                        throw new InvalidOperationException("数值输入框聚焦后滚轮调整没有提交");
+                                    RaisePreviewMouseWheel(costBox, direction > 0 ? -120 : 120);
+                                    Pump();
+                                    if (costEditor.Value != costOriginal ||
+                                        baseVm.Human.SkillCost(baseVm.ClassIndex, baseVm.SelectedIndex) != costOriginal)
+                                        throw new InvalidOperationException("数值输入框滚轮反向后未回到原值");
+
+                                    costEditor.SetValue(costEditor.Max);
+                                    Pump();
+                                    RaisePreviewMouseWheel(costBox, 120);
+                                    Pump();
+                                    if (costEditor.Value != costEditor.Max ||
+                                        baseVm.Human.SkillCost(baseVm.ClassIndex, baseVm.SelectedIndex) != costOriginal)
+                                        throw new InvalidOperationException("数值输入框滚轮越过了字段上限");
+                                    costEditor.SetValue(costOriginal);
+                                    Pump();
+                                    Keyboard.ClearFocus();
+                                    Pump();
+                                    if (costEditor.Value != costOriginal || baseVm.ChangedCount != 0)
+                                        throw new InvalidOperationException("数值滚轮测试后未还原");
+                                    sb.AppendLine("numeric wheel OK : 焦点生效；普通滚动 ±1；范围边界夹紧（步长 None/Shift/Ctrl = 1/10/100）");
+                                }
+                                else
+                                {
+                                    sb.AppendLine("numeric wheel SKIP : 当前环境无法取得键盘焦点");
+                                }
+
                                 skillPanel.SelectOverlayTab();
                                 Pump();
                                 window.UpdateLayout();
@@ -889,6 +1116,122 @@ namespace ShuiHuEdit.App
                 {
                     errors.Add("拓展修改页签构造失败：" + eex);
                 }
+
+                // 存档页数值滚轮：显式范围（含金钱 u32 / 当前生命上限）与 ValueChanged 提交桥。
+                try
+                {
+                    NavItemViewModel saveNav = vm.NavItems.FirstOrDefault(n => n.Title == "存档");
+                    if (saveNav == null)
+                    {
+                        errors.Add("存档页滚轮自检找不到「存档」页面");
+                    }
+                    else
+                    {
+                        vm.NavigateTo(saveNav);
+                        Pump();
+                        window.UpdateLayout();
+
+                        Views.SavePage savePage = FindVisualChild<Views.SavePage>(window);
+                        ViewModels.SavePageViewModel saveVm = savePage == null
+                            ? null : savePage.DataContext as ViewModels.SavePageViewModel;
+                        TextBox attrAtk = savePage == null ? null : savePage.FindName("AttrAtk") as TextBox;
+                        TextBox attrHp = savePage == null ? null : savePage.FindName("AttrHp") as TextBox;
+                        TextBox moneyBox = savePage == null ? null : savePage.FindName("MoneyBox") as TextBox;
+                        TextBox levelBox = savePage == null ? null : savePage.FindName("LevelBox") as TextBox;
+                        if (savePage == null || saveVm == null || attrAtk == null || attrHp == null ||
+                            moneyBox == null || levelBox == null)
+                        {
+                            errors.Add("存档页滚轮自检找不到 SavePage / ViewModel / 数值框");
+                        }
+                        else if (!saveVm.HasSave || saveVm.SelectedUnit == null)
+                        {
+                            sb.AppendLine("save wheel SKIP : 没有可用的存档或选中角色");
+                        }
+                        else
+                        {
+                            CheckWheelRange(attrAtk, 0, SaveFields.Max(ShField.Atk), "存档攻击");
+                            int hpMax = saveVm.SelectedUnit.F[(int)ShField.HpMax];
+                            CheckWheelRange(attrHp, 0, Math.Min(hpMax, SaveFields.Max(ShField.Hp)), "存档当前生命");
+                            CheckWheelRange(moneyBox, 0, 4294967295.0, "存档金钱");
+                            CheckWheelRange(levelBox, 0, NamesData.LevelSlotCount - 1, "存档关卡号");
+
+                            int atkOriginal = saveVm.SelectedUnit.F[(int)ShField.Atk];
+                            bool wasDirty = saveVm.IsDirty;
+                            Keyboard.ClearFocus();
+                            Pump();
+                            window.Activate();
+                            Pump();
+                            attrAtk.Focus();
+                            Keyboard.Focus(attrAtk);
+                            Pump();
+                            if (attrAtk.IsKeyboardFocusWithin)
+                            {
+                                int direction = atkOriginal < SaveFields.Max(ShField.Atk) ? 1 : -1;
+                                RaisePreviewMouseWheel(attrAtk, direction > 0 ? 120 : -120);
+                                Pump();
+                                if (saveVm.SelectedUnit.F[(int)ShField.Atk] != atkOriginal + direction)
+                                    throw new InvalidOperationException(
+                                        "存档字段滚轮没有通过 ValueChanged 提交到值：" + attrAtk.Text);
+                                RaisePreviewMouseWheel(attrAtk, direction > 0 ? -120 : 120);
+                                Pump();
+                                if (saveVm.SelectedUnit.F[(int)ShField.Atk] != atkOriginal)
+                                    throw new InvalidOperationException("存档字段滚轮反向未回到原值");
+                                Keyboard.ClearFocus();
+                                Pump();
+                                if (saveVm.IsDirty != wasDirty)
+                                    throw new InvalidOperationException("存档字段滚轮测试后脏标记没有还原");
+                                sb.AppendLine("save wheel OK : 显式范围接管（含当前生命上限），" +
+                                              "ValueChanged → CommitAttribute 提交并还原");
+                            }
+                            else
+                            {
+                                sb.AppendLine("save wheel SKIP : 当前环境无法取得存档字段键盘焦点");
+                            }
+                        }
+                    }
+                }
+                catch (Exception swex)
+                {
+                    errors.Add("存档页数值滚轮自检失败：" + swex);
+                }
+
+                // 关卡页：`MaxCellX / MaxCellY / MaxTileId` 通过绑定进入显式滚轮范围。
+                try
+                {
+                    NavItemViewModel mapNav = vm.NavItems.FirstOrDefault(n => n.Title == "关卡编辑");
+                    if (mapNav != null)
+                    {
+                        vm.NavigateTo(mapNav);
+                        Pump();
+                        window.UpdateLayout();
+                        Views.MapPage mapPage = FindVisualChild<Views.MapPage>(window);
+                        ViewModels.MapPageViewModel mapVm = mapPage == null
+                            ? null : mapPage.DataContext as ViewModels.MapPageViewModel;
+                        if (mapPage != null && mapVm != null && mapVm.HasLevel)
+                        {
+                            TextBox locateX = mapPage.FindName("LocateXBox") as TextBox;
+                            TextBox tileBox = mapPage.FindName("TileInputBox") as TextBox;
+                            TextBox rowX = FindTextBoxByBindingPath(mapPage, "SelectedRow.X");
+                            TextBox rowY = FindTextBoxByBindingPath(mapPage, "SelectedRow.Y");
+                            CheckWheelRange(locateX, 0, mapVm.MaxCellX, "关卡定位 X");
+                            CheckWheelRange(tileBox, 0, mapVm.MaxTileId, "关卡 tileId");
+                            if (rowX == null || rowY == null)
+                                throw new InvalidOperationException("找不到布阵 X/Y 数值输入框");
+                            CheckWheelRange(rowX, 0, mapVm.MaxCellX, "布阵 X");
+                            CheckWheelRange(rowY, 0, mapVm.MaxCellY, "布阵 Y");
+                            sb.AppendLine("map wheel OK : 动态范围 " + mapVm.MaxCellX + "×" + mapVm.MaxCellY +
+                                          " 与 tileId 上限 " + mapVm.MaxTileId + " 已绑定到数值框");
+                        }
+                        else
+                        {
+                            sb.AppendLine("map wheel SKIP : 当前没有载入关卡");
+                        }
+                    }
+                }
+                catch (Exception mwex)
+                {
+                    errors.Add("关卡页数值滚轮自检失败：" + mwex);
+                }
             }
             catch (Exception ex)
             {
@@ -941,6 +1284,69 @@ namespace ShuiHuEdit.App
                 if (hit != null) return hit;
             }
             return null;
+        }
+
+        /// <summary>沿可视树查找第一个 DataContext 等于指定对象的控件（类别下拉等）。</summary>
+        private static T FindVisualChildByDataContext<T>(DependencyObject parent, object dataContext)
+            where T : FrameworkElement
+        {
+            if (parent == null) return null;
+            int n = VisualTreeHelper.GetChildrenCount(parent);
+            for (int i = 0; i < n; i++)
+            {
+                DependencyObject child = VisualTreeHelper.GetChild(parent, i);
+                T hit = child as T;
+                if (hit != null && ReferenceEquals(hit.DataContext, dataContext)) return hit;
+                hit = FindVisualChildByDataContext<T>(child, dataContext);
+                if (hit != null) return hit;
+            }
+            return null;
+        }
+
+        /// <summary>沿可视树查找 Text 绑定路径等于指定值的 TextBox（布阵 X/Y 等）。</summary>
+        private static TextBox FindTextBoxByBindingPath(DependencyObject parent, string path)
+        {
+            if (parent == null) return null;
+            int n = VisualTreeHelper.GetChildrenCount(parent);
+            for (int i = 0; i < n; i++)
+            {
+                DependencyObject child = VisualTreeHelper.GetChild(parent, i);
+                TextBox box = child as TextBox;
+                if (box != null)
+                {
+                    var be = box.GetBindingExpression(TextBox.TextProperty);
+                    if (be != null && be.ParentBinding != null && be.ParentBinding.Path != null &&
+                        string.Equals(be.ParentBinding.Path.Path, path, StringComparison.Ordinal))
+                        return box;
+                }
+                box = FindTextBoxByBindingPath(child, path);
+                if (box != null) return box;
+            }
+            return null;
+        }
+
+        /// <summary>给控件抬一个滚轮事件（smoke 里用来验证聚焦后的滚轮行为，不依赖真实鼠标）。</summary>
+        private static void RaisePreviewMouseWheel(UIElement target, int delta)
+        {
+            if (target == null) return;
+            MouseWheelEventArgs args = new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, delta);
+            args.RoutedEvent = UIElement.PreviewMouseWheelEvent;
+            target.RaiseEvent(args);
+        }
+
+        /// <summary>确认显式挂接的 NumericWheel 是否启用且范围符合预期。</summary>
+        private static void CheckWheelRange(TextBox box, double expectedMin, double expectedMax, string label)
+        {
+            if (box == null) throw new InvalidOperationException("找不到数值输入框：" + label);
+            if (!NumericWheel.GetIsEnabled(box))
+                throw new InvalidOperationException("数值输入框未启用滚轮：" + label);
+            double min = NumericWheel.GetMinimum(box);
+            double max = NumericWheel.GetMaximum(box);
+            if (double.IsNaN(min) || double.IsNaN(max) ||
+                Math.Abs(min - expectedMin) > 0.001 || Math.Abs(max - expectedMax) > 0.5)
+                throw new InvalidOperationException(
+                    "数值输入框范围不符：" + label + "（实际 " + min + ".." + max +
+                    "，预期 " + expectedMin + ".." + expectedMax + "）");
         }
 
         private static string GetArg(string[] args, string name)
