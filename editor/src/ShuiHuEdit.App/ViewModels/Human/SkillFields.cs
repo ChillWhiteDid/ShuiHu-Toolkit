@@ -18,7 +18,7 @@ namespace ShuiHuEdit.App.ViewModels.Human
         /// <summary>字段中文标签。</summary>
         public string Label { get; set; }
 
-        /// <summary>字段功能说明（编辑器 tooltip 用）；偏移、类型、公式等见 doc\editor\技能字段表.md。</summary>
+        /// <summary>字段功能说明（基础页说明条正文/逐段表 tooltip 用）；偏移、类型、公式等见 doc\editor\技能字段表.md。</summary>
         public string Tooltip { get; set; }
 
         /// <summary>允许下限（含）。</summary>
@@ -54,6 +54,15 @@ namespace ShuiHuEdit.App.ViewModels.Human
         /// <summary>类别在 <see cref="All"/> 里的下标（基础页用 0..11 的带标签下拉选择）。</summary>
         public const int CategoryFieldIndex = 1;
 
+        /// <summary>威力在 <see cref="All"/> 里的下标（攻击技加伤害；回复技是回复量除数）。</summary>
+        public const int PowerFieldIndex = 5;
+
+        /// <summary>暴击修正在 <see cref="All"/> 里的下标（与角色必杀相加后除以 2）。</summary>
+        public const int CritFieldIndex = 7;
+
+        /// <summary>附加状态%在 <see cref="All"/> 里的下标（只对应状态 1）。</summary>
+        public const int StatusFieldIndex = 12;
+
         /// <summary>特效号/SE 在 <see cref="All"/> 里的下标（基础页用原版特效选择一个原版值）。</summary>
         public const int EffectFieldIndex = 11;
 
@@ -81,13 +90,15 @@ namespace ShuiHuEdit.App.ViewModels.Human
                 delegate(ShHuman h, int c, int i, int v) { return h.SetSkillCost(c, i, v); }, "气力消耗：施放技能时扣除的气力值。");
             Add(list, "威力", -32768, 32767,
                 delegate(ShHuman h, int c, int i) { return h.SkillPower(c, i); },
-                delegate(ShHuman h, int c, int i, int v) { return h.SetSkillPower(c, i, v); }, "威力：技能伤害的增减值（可为负）。");
+                delegate(ShHuman h, int c, int i, int v) { return h.SetSkillPower(c, i, v); },
+                SkillFieldGuide.PowerTooltip);
             Add(list, "命中", -999, 999,
                 delegate(ShHuman h, int c, int i) { return h.SkillHit(c, i); },
                 delegate(ShHuman h, int c, int i, int v) { return h.SetSkillHit(c, i, v); }, "命中修正：技能命中率的增减值（可为负）。");
             Add(list, "暴击", 0, 999,
                 delegate(ShHuman h, int c, int i) { return h.SkillCrit(c, i); },
-                delegate(ShHuman h, int c, int i, int v) { return h.SetSkillCrit(c, i, v); }, "暴击修正：提高暴击概率。");
+                delegate(ShHuman h, int c, int i, int v) { return h.SetSkillCrit(c, i, v); },
+                SkillFieldGuide.CritTooltip);
             Add(list, "射程", 0, 99,
                 delegate(ShHuman h, int c, int i) { return h.SkillReach(c, i); },
                 delegate(ShHuman h, int c, int i, int v) { return h.SetSkillReach(c, i, v); }, "射程：可选目标的最大距离（格）。只能选择与施法者同行或同列的目标；0 = 自身/辅助技，只能选择自己的格子。");
@@ -102,7 +113,8 @@ namespace ShuiHuEdit.App.ViewModels.Human
                 delegate(ShHuman h, int c, int i, int v) { return h.SetSkillAoe(c, i, v); }, "特效号：决定释放技能时播放的特效和音效；0 = 无特效（只播放人物动作）。");
             Add(list, "附加状态%", 0, 100,
                 delegate(ShHuman h, int c, int i) { return h.SkillStatus(c, i); },
-                delegate(ShHuman h, int c, int i, int v) { return h.SetSkillStatus(c, i, v); }, "附加状态概率：命中后给目标附加状态的概率（0–100%）。");
+                delegate(ShHuman h, int c, int i, int v) { return h.SetSkillStatus(c, i, v); },
+                SkillFieldGuide.StatusTooltip);
             Add(list, "动作块", 0, 255,
                 delegate(ShHuman h, int c, int i) { return h.SkillAction(c, i); },
                 delegate(ShHuman h, int c, int i, int v) { return h.SetSkillAction(c, i, v); }, "动作块：选择释放技能时人物的动作动画。");

@@ -163,20 +163,20 @@ namespace ShuiHuEdit.App
                     dlg.Close();
                     sb.AppendLine("dialog OK : 写入预览 " + dw + "x" + dh + " → " + dlgPath);
 
-                    // 技能字段 tooltip 自检：29 个字段（14 标量 + 5 段 × 3）都必须有功能说明，且不得含技术标记
+                    // 技能字段释义自检：29 个字段（14 标量 + 5 段 × 3）都必须有功能说明，且不得含技术标记
                     int withHint = 0;
                     string[] techMarkers = { "+0x", "FUN_", "u8", "u16", "s16", "u32" };
                     for (int k = 0; k < ViewModels.Human.SkillFields.Count; k++)
                     {
-                        string tip = ViewModels.Human.SkillFields.All[k].Tooltip;
-                        if (string.IsNullOrWhiteSpace(tip)) continue;
+                        string hint = ViewModels.Human.SkillFields.All[k].Tooltip;
+                        if (string.IsNullOrWhiteSpace(hint)) continue;
                         withHint++;
                         for (int m = 0; m < techMarkers.Length; m++)
                         {
-                            if (tip.IndexOf(techMarkers[m], StringComparison.Ordinal) >= 0)
+                            if (hint.IndexOf(techMarkers[m], StringComparison.Ordinal) >= 0)
                             {
                                 throw new InvalidOperationException(
-                                    "技能字段 tooltip 仍含技术标记 " + techMarkers[m] + "：" +
+                                    "技能字段释义仍含技术标记 " + techMarkers[m] + "：" +
                                     ViewModels.Human.SkillFields.All[k].Label);
                             }
                         }
@@ -184,11 +184,32 @@ namespace ShuiHuEdit.App
                     if (withHint != ViewModels.Human.SkillFields.Count)
                     {
                         throw new InvalidOperationException(
-                            "技能字段 tooltip 缺失：" + withHint + "/" + ViewModels.Human.SkillFields.Count);
+                            "技能字段释义缺失：" + withHint + "/" + ViewModels.Human.SkillFields.Count);
                     }
-                    sb.AppendLine("tooltip OK : " + withHint + "/" + ViewModels.Human.SkillFields.Count +
-                                  " 个技能字段均有功能说明（无技术标记；示例「范围半径」：" +
+                    sb.AppendLine("field hints OK : " + withHint + "/" + ViewModels.Human.SkillFields.Count +
+                                  " 个技能字段均有释义（无技术标记；示例「范围半径」：" +
                                   ViewModels.Human.SkillFields.All[10].Tooltip + "）");
+                    string attackPowerHelp = ViewModels.Human.SkillFieldGuide.PowerHelp(3, 0);
+                    string recoveryPowerHelp = ViewModels.Human.SkillFieldGuide.PowerHelp(8, 0);
+                    string critHelp = ViewModels.Human.SkillFieldGuide.CritHelp(0);
+                    string statusHelp = ViewModels.Human.SkillFieldGuide.StatusHelp(0);
+                    if (attackPowerHelp.IndexOf("普通伤害", StringComparison.Ordinal) < 0 ||
+                        attackPowerHelp.IndexOf("暴击伤害", StringComparison.Ordinal) < 0 ||
+                        recoveryPowerHelp.IndexOf("回复量除数", StringComparison.Ordinal) < 0 ||
+                        recoveryPowerHelp.IndexOf("0 会按 1 处理", StringComparison.Ordinal) < 0 ||
+                        critHelp.IndexOf("每 +2", StringComparison.Ordinal) < 0 ||
+                        statusHelp.IndexOf("状态1", StringComparison.Ordinal) < 0 ||
+                        statusHelp.IndexOf("状态2", StringComparison.Ordinal) < 0 ||
+                        ViewModels.Human.SkillFieldGuide.PowerWarning(8, 0)
+                            .IndexOf("按 1 处理", StringComparison.Ordinal) < 0 ||
+                        ViewModels.Human.SkillFieldGuide.PowerWarning(9, -1)
+                            .IndexOf("负", StringComparison.Ordinal) < 0)
+                    {
+                        throw new InvalidOperationException(
+                            "技能字段说明/告警缺少关键语义：" + attackPowerHelp + " | " +
+                            recoveryPowerHelp + " | " + critHelp + " | " + statusHelp);
+                    }
+                    sb.AppendLine("skill semantics OK : 威力/暴击/附加状态 的说明与告警已指向统一语义层");
 
                     // PAB 编辑器窗口离屏自检：验证 XAML、解析、段/记录列表构造（不写盘）。
                     string mapDir = Path.Combine(gameDir ?? string.Empty, "Map");
@@ -625,6 +646,248 @@ namespace ShuiHuEdit.App
                                 }
                                 sb.AppendLine("category OK : 12 个功能标签下拉；当前 " + currentCategory +
                                               "；说明「" + baseVm.CategoryDescription + "」");
+
+                                // 字段语义层：行内徽标随类别切换；聚焦/失焦切换说明条；恢复技威力 0/负数告警。
+                                ViewModels.Human.FieldEditor powerEditor =
+                                    baseVm.Fields[ViewModels.Human.SkillFields.PowerFieldIndex];
+                                ViewModels.Human.FieldEditor critEditor =
+                                    baseVm.Fields[ViewModels.Human.SkillFields.CritFieldIndex];
+                                ViewModels.Human.FieldEditor statusEditor =
+                                    baseVm.Fields[ViewModels.Human.SkillFields.StatusFieldIndex];
+                                TextBox powerBox = FindVisualChildByDataContext<TextBox>(window, powerEditor);
+                                if (powerBox == null)
+                                    throw new InvalidOperationException("找不到威力数值输入框");
+                                TextBlock helpTitleBlock = skillPanel.FindName("SkillHelpTitle") as TextBlock;
+                                TextBlock helpBodyBlock = skillPanel.FindName("SkillHelpBody") as TextBlock;
+                                TextBlock warningTextBlock =
+                                    skillPanel.FindName("SkillPowerWarningText") as TextBlock;
+                                if (helpTitleBlock == null || helpBodyBlock == null || warningTextBlock == null)
+                                    throw new InvalidOperationException("找不到技能字段说明条/告警控件");
+                                StackPanel powerRow = FindVisualAncestor<StackPanel>(powerBox);
+                                TextBlock powerLabel = powerRow != null
+                                    ? powerRow.Children.OfType<TextBlock>().FirstOrDefault()
+                                    : null;
+                                Border powerBadge = powerRow != null
+                                    ? powerRow.Children.OfType<Border>().FirstOrDefault()
+                                    : null;
+                                TextBox statusBoxForHover =
+                                    FindVisualChildByDataContext<TextBox>(window, statusEditor);
+                                StackPanel statusRow = FindVisualAncestor<StackPanel>(statusBoxForHover);
+                                // 段表行的 DataContext 是 SegmentRowViewModel，数值框按绑定路径找。
+                                TextBox segFrameBox = FindTextBoxByBindingPath(window, "Frame.Text");
+                                if (powerRow == null || powerLabel == null || powerBadge == null ||
+                                    statusBoxForHover == null || statusRow == null || segFrameBox == null)
+                                {
+                                    throw new InvalidOperationException(
+                                        "找不到基础字段行/徽标或逐段表数值框：" +
+                                        (powerRow == null ? "行 " : "") +
+                                        (powerLabel == null ? "标签 " : "") +
+                                        (powerBadge == null ? "徽标 " : "") +
+                                        (statusBoxForHover == null ? "状态框 " : "") +
+                                        (statusRow == null ? "状态行 " : "") +
+                                        (segFrameBox == null ? "段表框" : ""));
+                                }
+                                if (powerLabel.ToolTip != null || powerBox.ToolTip != null ||
+                                    powerBadge.ToolTip != null || catCombo.ToolTip != null ||
+                                    statusBoxForHover.ToolTip != null)
+                                    throw new InvalidOperationException(
+                                        "基础页字段仍挂有 ToolTip（应只由说明条显示）");
+                                if (segFrameBox.ToolTip == null)
+                                    throw new InvalidOperationException("逐段表字段提示不应随基础页一起移除");
+                                sb.AppendLine(
+                                    "field tooltip removed OK : 基础页字段标签/输入/下拉/徽标无 ToolTip；逐段表提示保留");
+                                if (currentCategory >= 0 && currentCategory <= 11)
+                                {
+                                    int originalPower =
+                                        baseVm.Human.SkillPower(baseVm.ClassIndex, baseVm.SelectedIndex);
+                                    int originalCategory = currentCategory;
+                                    int attackChoiceIndex = -1;
+                                    int recoveryChoiceIndex = -1;
+                                    int originalChoiceIndex = -1;
+                                    for (int i = 0; i < catEditor.Choices.Count; i++)
+                                    {
+                                        int v = catEditor.Choices[i].Value;
+                                        if (v == 3) attackChoiceIndex = i;
+                                        if (v == 8) recoveryChoiceIndex = i;
+                                        if (v == originalCategory) originalChoiceIndex = i;
+                                    }
+                                    if (attackChoiceIndex < 0 || recoveryChoiceIndex < 0 || originalChoiceIndex < 0)
+                                        throw new InvalidOperationException("字段说明测试找不到类别候选");
+                                    Keyboard.ClearFocus();
+                                    Pump();
+
+                                    // 攻击类 + 威力 0：没有恢复技告警，徽标应为「伤害加成」。
+                                    catCombo.SelectedIndex = attackChoiceIndex;
+                                    Pump();
+                                    powerEditor.Text = "0";
+                                    Pump();
+                                    if (baseVm.HasPowerWarning)
+                                        throw new InvalidOperationException("攻击类技能威力 0 不应出现恢复技告警");
+                                    if (!string.Equals(powerEditor.Badge, "伤害加成", StringComparison.Ordinal) ||
+                                        !string.Equals(critEditor.Badge,
+                                            ViewModels.Human.SkillFieldGuide.CritBadge, StringComparison.Ordinal) ||
+                                        !string.Equals(statusEditor.Badge,
+                                            ViewModels.Human.SkillFieldGuide.StatusBadge, StringComparison.Ordinal))
+                                        throw new InvalidOperationException("攻击类字段徽标不符合预期：" +
+                                            powerEditor.Badge + " / " + critEditor.Badge + " / " + statusEditor.Badge);
+
+                                    window.Activate();
+                                    Pump();
+                                    powerBox.Focus();
+                                    Keyboard.Focus(powerBox);
+                                    Pump();
+                                    if (powerBox.IsKeyboardFocusWithin)
+                                    {
+                                        if (!string.Equals(baseVm.ContextHelpTitle, "字段说明", StringComparison.Ordinal) ||
+                                            baseVm.ContextHelpText.IndexOf("普通伤害", StringComparison.Ordinal) < 0 ||
+                                            baseVm.ContextHelpText.IndexOf("暴击伤害", StringComparison.Ordinal) < 0)
+                                            throw new InvalidOperationException(
+                                                "威力获得焦点后说明条没有切到攻击公式：" + baseVm.ContextHelpText);
+                                        Keyboard.ClearFocus();
+                                        Pump();
+                                        if (!string.Equals(baseVm.ContextHelpTitle, "类别说明", StringComparison.Ordinal) ||
+                                            baseVm.ContextHelpText.IndexOf("攻击", StringComparison.Ordinal) < 0)
+                                            throw new InvalidOperationException(
+                                                "离开字段后没有恢复类别说明：" + baseVm.ContextHelpTitle +
+                                                " / " + baseVm.ContextHelpText);
+                                    }
+                                    else
+                                    {
+                                        baseVm.SetFocusedField(powerEditor);
+                                        Pump();
+                                        if (!string.Equals(baseVm.ContextHelpTitle, "字段说明", StringComparison.Ordinal) ||
+                                            baseVm.ContextHelpText.IndexOf("普通伤害", StringComparison.Ordinal) < 0)
+                                            throw new InvalidOperationException(
+                                                "威力字段说明没有攻击公式：" + baseVm.ContextHelpText);
+                                        baseVm.SetFocusedField(null);
+                                        Pump();
+                                        if (!string.Equals(baseVm.ContextHelpTitle, "类别说明", StringComparison.Ordinal))
+                                            throw new InvalidOperationException(
+                                                "离开字段（直接设置）后没有恢复类别说明");
+                                    }
+
+                                    // 回复类 + 威力 0 / 负数：徽标、说明和告警都应切换。
+                                    catCombo.SelectedIndex = recoveryChoiceIndex;
+                                    Pump();
+                                    if (!string.Equals(powerEditor.Badge, "回复除数", StringComparison.Ordinal))
+                                        throw new InvalidOperationException(
+                                            "回复类威力徽标不是「回复除数」：" + powerEditor.Badge);
+                                    if (!baseVm.HasPowerWarning ||
+                                        baseVm.PowerWarningText.IndexOf("按 1 处理", StringComparison.Ordinal) < 0)
+                                        throw new InvalidOperationException(
+                                            "回复类威力 0 没有给出按 1 处理告警：" + baseVm.PowerWarningText);
+                                    baseVm.SetFocusedField(powerEditor);
+                                    Pump();
+                                    if (!string.Equals(baseVm.ContextHelpTitle, "字段说明", StringComparison.Ordinal) ||
+                                        baseVm.ContextHelpText.IndexOf("回复量除数", StringComparison.Ordinal) < 0)
+                                        throw new InvalidOperationException(
+                                            "回复类威力说明没有切换到除数语义：" + baseVm.ContextHelpText);
+                                    window.UpdateLayout();
+                                    if (!string.Equals(helpTitleBlock.Text, baseVm.ContextHelpTitle,
+                                            StringComparison.Ordinal) ||
+                                        !string.Equals(helpBodyBlock.Text, baseVm.ContextHelpText,
+                                            StringComparison.Ordinal) ||
+                                        !string.Equals(warningTextBlock.Text, baseVm.PowerWarningText,
+                                            StringComparison.Ordinal))
+                                    {
+                                        throw new InvalidOperationException(
+                                            "说明条/告警界面文字没有随 ViewModel 刷新：" +
+                                            helpTitleBlock.Text + " / " + helpBodyBlock.Text + " / " +
+                                            warningTextBlock.Text);
+                                    }
+                                    int fieldHelpWidth = (int)Math.Round(window.ActualWidth);
+                                    int fieldHelpHeight = (int)Math.Round(window.ActualHeight);
+                                    var fieldHelpBitmap = new RenderTargetBitmap(
+                                        fieldHelpWidth, fieldHelpHeight, 96, 96, PixelFormats.Pbgra32);
+                                    fieldHelpBitmap.Render(window);
+                                    var fieldHelpEncoder = new PngBitmapEncoder();
+                                    fieldHelpEncoder.Frames.Add(BitmapFrame.Create(fieldHelpBitmap));
+                                    string fieldHelpPath = Path.Combine(
+                                        Path.GetDirectoryName(outPath) ?? ".", "smoke-field-help.png");
+                                    using (var fieldHelpStream = new FileStream(
+                                        fieldHelpPath, FileMode.Create, FileAccess.Write))
+                                    {
+                                        fieldHelpEncoder.Save(fieldHelpStream);
+                                    }
+                                    baseVm.SetFocusedField(null);
+                                    Pump();
+                                    if (!string.Equals(baseVm.ContextHelpTitle, "类别说明", StringComparison.Ordinal) ||
+                                        baseVm.ContextHelpText.IndexOf("气力回复", StringComparison.Ordinal) < 0)
+                                        throw new InvalidOperationException(
+                                            "回复类离开字段后没有恢复类别说明：" + baseVm.ContextHelpText);
+
+                                    powerEditor.Text = "-1";
+                                    Pump();
+                                    if (baseVm.PowerWarningText.IndexOf("负", StringComparison.Ordinal) < 0)
+                                        throw new InvalidOperationException(
+                                            "回复类威力负数没有告警：" + baseVm.PowerWarningText);
+
+                                    // 还原原类别/威力，随后检查脏标记归零。
+                                    powerEditor.Text =
+                                        originalPower.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                                    Pump();
+                                    catCombo.SelectedIndex = originalChoiceIndex;
+                                    Pump();
+                                    Keyboard.ClearFocus();
+                                    Pump();
+                                    baseVm.SetFocusedField(null);
+                                    Pump();
+                                    if (baseVm.Human.SkillPower(baseVm.ClassIndex, baseVm.SelectedIndex) != originalPower ||
+                                        baseVm.Human.SkillCat(baseVm.ClassIndex, baseVm.SelectedIndex) != originalCategory ||
+                                        baseVm.ChangedCount != 0)
+                                        throw new InvalidOperationException("字段说明测试后未还原技能数据/脏标记");
+
+                                    // 鼠标悬停与键盘焦点联动：悬停显示该字段说明；离开后回焦点字段/类别说明。
+                                    baseVm.SetHoveredField(null);
+                                    baseVm.SetFocusedField(null);
+                                    Keyboard.ClearFocus();
+                                    Pump();
+                                    if (!string.Equals(baseVm.ContextHelpTitle, "类别说明", StringComparison.Ordinal) ||
+                                        !string.Equals(baseVm.ContextHelpText, baseVm.CategoryDescription,
+                                            StringComparison.Ordinal))
+                                        throw new InvalidOperationException("悬停测试前没有回到类别说明");
+                                    RaiseMouseEnter(powerRow);
+                                    Pump();
+                                    if (!string.Equals(baseVm.ContextHelpTitle, "字段说明", StringComparison.Ordinal) ||
+                                        baseVm.ContextHelpText.IndexOf("威力", StringComparison.Ordinal) < 0)
+                                        throw new InvalidOperationException(
+                                            "悬停威力字段没有显示威力说明：" + baseVm.ContextHelpTitle +
+                                            " / " + baseVm.ContextHelpText);
+                                    window.UpdateLayout();
+                                    if (!string.Equals(helpBodyBlock.Text, baseVm.ContextHelpText,
+                                            StringComparison.Ordinal))
+                                        throw new InvalidOperationException("悬停时说明条界面文字没有刷新");
+                                    RaiseMouseLeave(powerRow);
+                                    Pump();
+                                    if (!string.Equals(baseVm.ContextHelpTitle, "类别说明", StringComparison.Ordinal) ||
+                                        !string.Equals(baseVm.ContextHelpText, baseVm.CategoryDescription,
+                                            StringComparison.Ordinal))
+                                        throw new InvalidOperationException("鼠标离开字段后没有恢复类别说明");
+
+                                    // 焦点字段是鼠标离开后的回退；悬停另一个字段时悬停优先。
+                                    baseVm.SetFocusedField(powerEditor);
+                                    Pump();
+                                    RaiseMouseEnter(statusRow);
+                                    Pump();
+                                    if (!string.Equals(baseVm.ContextHelpTitle, "字段说明", StringComparison.Ordinal) ||
+                                        baseVm.ContextHelpText.IndexOf("附加状态%", StringComparison.Ordinal) < 0)
+                                        throw new InvalidOperationException(
+                                            "悬停附加状态%时没有覆盖威力焦点说明：" + baseVm.ContextHelpText);
+                                    RaiseMouseLeave(statusRow);
+                                    Pump();
+                                    if (!string.Equals(baseVm.ContextHelpTitle, "字段说明", StringComparison.Ordinal) ||
+                                        baseVm.ContextHelpText.IndexOf("威力", StringComparison.Ordinal) < 0)
+                                        throw new InvalidOperationException(
+                                            "鼠标离开附加状态%后没有回到威力焦点说明：" + baseVm.ContextHelpText);
+                                    baseVm.SetFocusedField(null);
+                                    Pump();
+                                    if (!string.Equals(baseVm.ContextHelpTitle, "类别说明", StringComparison.Ordinal) ||
+                                        baseVm.ChangedCount != 0)
+                                        throw new InvalidOperationException("悬停/焦点测试后没有恢复类别说明或出现脏标记");
+
+                                    sb.AppendLine(
+                                        "field help OK : 徽标、悬停/焦点说明、离开恢复、无基础字段 ToolTip 与回复技威力 0/负数告警均已校验");
+                                }
 
                                 // 数值框滚轮：未聚焦不改；聚焦后 ±1；到达范围边界不再变化。
                                 if (NumericWheel.GetStepForModifiers(ModifierKeys.None) != 1 ||
@@ -1303,6 +1566,20 @@ namespace ShuiHuEdit.App
             return null;
         }
 
+        /// <summary>沿可视树向上找第一个指定类型的祖先（smoke 用来从输入框拿到它的字段行）。</summary>
+        private static T FindVisualAncestor<T>(DependencyObject child) where T : DependencyObject
+        {
+            if (child == null) return null;
+            DependencyObject cur = VisualTreeHelper.GetParent(child);
+            while (cur != null)
+            {
+                T hit = cur as T;
+                if (hit != null) return hit;
+                cur = VisualTreeHelper.GetParent(cur);
+            }
+            return null;
+        }
+
         /// <summary>沿可视树查找 Text 绑定路径等于指定值的 TextBox（布阵 X/Y 等）。</summary>
         private static TextBox FindTextBoxByBindingPath(DependencyObject parent, string path)
         {
@@ -1331,6 +1608,24 @@ namespace ShuiHuEdit.App
             if (target == null) return;
             MouseWheelEventArgs args = new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, delta);
             args.RoutedEvent = UIElement.PreviewMouseWheelEvent;
+            target.RaiseEvent(args);
+        }
+
+        /// <summary>给字段行抬一个 MouseEnter（不依赖真实鼠标位置）。</summary>
+        private static void RaiseMouseEnter(UIElement target)
+        {
+            if (target == null) return;
+            MouseEventArgs args = new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount);
+            args.RoutedEvent = Mouse.MouseEnterEvent;
+            target.RaiseEvent(args);
+        }
+
+        /// <summary>给字段行抬一个 MouseLeave（不依赖真实鼠标位置）。</summary>
+        private static void RaiseMouseLeave(UIElement target)
+        {
+            if (target == null) return;
+            MouseEventArgs args = new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount);
+            args.RoutedEvent = Mouse.MouseLeaveEvent;
             target.RaiseEvent(args);
         }
 

@@ -217,6 +217,54 @@ namespace ShuiHuEdit.App.Views.Human
             e.Handled = true;
         }
 
+        /// <summary>基础页字段获得键盘焦点：把该字段交给 ViewModel，显示对应说明。</summary>
+        private void OnFieldGotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+        {
+            SkillTreeViewModel vm = Vm;
+            if (vm == null) return;
+            FieldEditor editor = BaseFieldAt(sender);
+            if (editor != null) vm.SetFocusedField(editor);
+        }
+
+        /// <summary>
+        /// 基础页字段失去键盘焦点：只有新焦点不在基础页字段内时才清空焦点字段；
+        /// 若鼠标正悬停在字段上仍显示悬停说明，否则恢复类别说明。
+        /// 从数值框切到下拉框/另一个字段时不闪回。
+        /// </summary>
+        private void OnFieldLostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+        {
+            SkillTreeViewModel vm = Vm;
+            if (vm == null) return;
+            if (BaseFieldAt(e.NewFocus) == null) vm.SetFocusedField(null);
+        }
+
+        /// <summary>鼠标进入基础页字段行：说明条临时显示该字段说明，但不抢焦点。</summary>
+        private void OnFieldMouseEnter(object sender, MouseEventArgs e)
+        {
+            SkillTreeViewModel vm = Vm;
+            if (vm == null) return;
+            FieldEditor editor = BaseFieldAt(sender);
+            if (editor != null) vm.SetHoveredField(editor);
+        }
+
+        /// <summary>鼠标离开基础页字段行：撤销悬停说明，回到焦点字段或类别说明。</summary>
+        private void OnFieldMouseLeave(object sender, MouseEventArgs e)
+        {
+            SkillTreeViewModel vm = Vm;
+            if (vm == null) return;
+            vm.SetHoveredField(null);
+        }
+
+        private FieldEditor BaseFieldAt(object source)
+        {
+            SkillTreeViewModel vm = Vm;
+            if (vm == null || source == null) return null;
+            FrameworkElement element = source as FrameworkElement;
+            FieldEditor editor = element != null ? element.DataContext as FieldEditor : null;
+            if (editor == null || !vm.Fields.Contains(editor)) return null;
+            return editor;
+        }
+
         /// <summary>整条导入：选源职业 / 源技能，把其 58 B 整条覆盖到当前选中技能。</summary>
         private void OnImportClick(object sender, RoutedEventArgs e)
         {

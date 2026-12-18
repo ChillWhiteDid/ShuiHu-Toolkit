@@ -30,6 +30,7 @@ namespace ShuiHuEdit.App.ViewModels.Human
         private readonly ObservableCollection<FieldChoice> _choices = new ObservableCollection<FieldChoice>();
         private string _text = "0";
         private string _rangeTextOverride;
+        private string _badge = string.Empty;
         private bool _isError;
         private bool _isEnabled = true;
         private int _value;
@@ -40,7 +41,7 @@ namespace ShuiHuEdit.App.ViewModels.Human
         /// <param name="min">允许下限（含）。</param>
         /// <param name="max">允许上限（含）。</param>
         /// <param name="commit">合法值回调：返回 true 表示已接受；false 表示被底层拒绝（会还原显示值）。</param>
-        /// <param name="hint">悬停提示（字段功能说明，可空）。</param>
+        /// <param name="hint">字段功能说明（界面可按需显示为说明条或悬停提示，可空）。</param>
         public FieldEditor(string label, int min, int max, Func<int, bool> commit, string hint = null)
         {
             Label = label ?? string.Empty;
@@ -53,8 +54,25 @@ namespace ShuiHuEdit.App.ViewModels.Human
         /// <summary>字段中文标签。</summary>
         public string Label { get; private set; }
 
-        /// <summary>悬停提示：字段功能说明（无提示时为 null）；偏移/公式等技术说明见文档。</summary>
+        /// <summary>字段功能说明（无提示时为 null）；基础页说明条与其它页面悬停提示使用；偏移/公式等技术说明见文档。</summary>
         public string Hint { get; private set; }
+
+        /// <summary>
+        /// 字段的极短语义徽标（如「伤害加成」「回复除数」「状态1」）；空串表示不显示。
+        /// 由技能树按当前类别设置，其它使用 <see cref="FieldEditor"/> 的页面不设置。
+        /// </summary>
+        public string Badge
+        {
+            get { return _badge; }
+            set
+            {
+                if (!SetField(ref _badge, value ?? string.Empty)) return;
+                RaisePropertyChanged("HasBadge");
+            }
+        }
+
+        /// <summary>界面是否显示 <see cref="Badge"/>。</summary>
+        public bool HasBadge { get { return _badge.Length > 0; } }
 
         /// <summary>允许下限（含）。</summary>
         public int Min { get; private set; }

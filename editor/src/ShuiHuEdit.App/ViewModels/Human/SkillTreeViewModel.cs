@@ -163,6 +163,11 @@ namespace ShuiHuEdit.App.ViewModels.Human
         private int _selectedIndex = -1;
         private string _overlayBaseWarningText = string.Empty;
         private string _resourceSelectionHint = string.Empty;
+        private FieldEditor _focusedField;
+        private FieldEditor _hoveredField;
+        private string _contextHelpTitle = string.Empty;
+        private string _contextHelpText = string.Empty;
+        private string _powerWarningText = string.Empty;
 
         /// <param name="human">已载入的职业表（子窗直接改它的内存）。</param>
         /// <param name="cls">职业 id（0..71）。</param>
@@ -412,6 +417,11 @@ namespace ShuiHuEdit.App.ViewModels.Human
         private void LoadEditorValues()
         {
             bool enabled = _selectedIndex >= 0;
+            if (!enabled)
+            {
+                _focusedField = null;
+                _hoveredField = null;
+            }
             for (int k = 0; k < SkillFields.Count; k++)
             {
                 _allEditors[k].IsEnabled = enabled;
@@ -427,6 +437,7 @@ namespace ShuiHuEdit.App.ViewModels.Human
             RefreshCategoryChoices();
             RefreshOverlayWarning();
             RaisePropertyChanged("CategoryDescription");
+            RefreshFieldSemantics();
         }
 
         /// <summary>
@@ -457,31 +468,52 @@ namespace ShuiHuEdit.App.ViewModels.Human
             _allEditors[SkillFields.CategoryFieldIndex].SetChoices(choices);
         }
 
-        /// <summary>类别说明（字段下方一行，纯功能描述；证据不足的差异保留「待确认」）。</summary>
+        /// <summary>当前类别说明（说明条无字段悬停/聚焦时的默认内容；证据不足的差异保留「待确认」）。</summary>
         public string CategoryDescription
         {
             get
             {
                 if (_selectedIndex < 0) return string.Empty;
-                int cat = CurrentSkillValue(SkillFields.CategoryFieldIndex);
-                switch (cat)
-                {
-                    case 0: return "攻击；影响范围为直线。";
-                    case 1: return "攻击；影响范围为扇形（宝塔）。";
-                    case 2: return "攻击；影响范围为菱形环；施放时有固定音效。";
-                    case 3: return "攻击；影响范围为菱形环；追加攻击阶段还取决于其他字段。";
-                    case 4: return "攻击；影响范围为菱形环。";
-                    case 5:
-                    case 6: return "攻击；影响范围为直线；施放时有固定音效。";
-                    case 7: return "攻击；影响范围为菱形环；施放时有固定音效。";
-                    case 8: return "气力回复；AI 自动选技不使用；不走逐段结算。";
-                    case 9: return "体力回复；AI 自动选技不使用；不走逐段结算。";
-                    case 10: return "特殊（偷取类）；范围规则的细节仍待确认。";
-                    case 11: return "体力回复；AI 自动选技不使用；与 9 的具体差异尚未确认。";
-                    default: return "当前类别值 " + cat.ToString(CultureInfo.InvariantCulture) +
-                                    " 不在标准范围 0–11 内；请改选标准类别。";
-                }
+                return SkillFieldGuide.CategoryDescription(CurrentSkillValue(SkillFields.CategoryFieldIndex));
             }
+        }
+
+        /// <summary>字段/类别说明条的标题：无字段悬停/聚焦时为「类别说明」，否则为「字段说明」。</summary>
+        public string ContextHelpTitle { get { return _contextHelpTitle; } }
+
+        /// <summary>字段/类别说明条的正文（随当前字段、类别和已提交值变化）。</summary>
+        public string ContextHelpText { get { return _contextHelpText; } }
+
+        /// <summary>当前技能是否需要显示恢复技威力告警。</summary>
+        public bool HasPowerWarning { get { return _powerWarningText.Length > 0; } }
+
+        /// <summary>恢复技威力 0 / 负数时的告警文本；无风险为空串。</summary>
+        public string PowerWarningText { get { return _powerWarningText; } }
+
+        /// <summary>
+        /// 由面板的焦点事件调用：记录当前聚焦的字段；传 null 表示没有字段聚焦。
+        /// 聚焦到新的字段时同时取消旧的悬停显示；只更新说明文字，不触发 <see cref="AfterEdit"/>，
+        /// 因此不会产生脏标记。
+        /// </summary>
+        public void SetFocusedField(FieldEditor field)
+        {
+            if (field != null && FindBaseFieldIndex(field) < 0) return;
+            if (ReferenceEquals(_focusedField, field)) return;
+            _focusedField = field;
+            if (field != null) _hoveredField = null;
+            RefreshFieldSemantics();
+        }
+
+        /// <summary>
+        /// 由面板的鼠标进入/离开事件调用：记录鼠标悬停的基础字段；传 null 表示鼠标离开。
+        /// 悬停在字段行上时优先显示悬停字段的说明；只更新显示，不触发 <see cref="AfterEdit"/>。
+        /// </summary>
+        public void SetHoveredField(FieldEditor field)
+        {
+            if (field != null && FindBaseFieldIndex(field) < 0) return;
+            if (ReferenceEquals(_hoveredField, field)) return;
+            _hoveredField = field;
+            RefreshFieldSemantics();
         }
 
         /// <summary>
@@ -606,6 +638,71 @@ namespace ShuiHuEdit.App.ViewModels.Human
             RaisePropertyChanged("ResourceSelectionHint");
         }
 
+        private int FindBaseFieldIndex(FieldEditor field)
+        {
+            for (int k = 0; k < SkillFields.SegmentStart; k++)
+                if (ReferenceEquals(_allEditors[k], field)) return k;
+            return -1;
+        }
+
+        /// <summary>
+        /// 按“当前技能 + 类别 + 已提交值 + 当前悬停/聚焦字段”刷新徽标、告警和字段说明条。
+        /// 只更新显示状态，不触碰 Core 数据，因此不会产生脏标记。
+        /// </summary>
+        private void RefreshFieldSemantics()
+        {
+            for (int k = 0; k < SkillFields.SegmentStart; k++) _allEditors[k].Badge = string.Empty;
+
+            string title = string.Empty;
+            string text = string.Empty;
+            string warning = string.Empty;
+            if (_selectedIndex >= 0)
+            {
+                int category = CurrentSkillValue(SkillFields.CategoryFieldIndex);
+                int power = CurrentSkillValue(SkillFields.PowerFieldIndex);
+                _allEditors[SkillFields.PowerFieldIndex].Badge = SkillFieldGuide.PowerBadge(category);
+                _allEditors[SkillFields.CritFieldIndex].Badge = SkillFieldGuide.CritBadge;
+                _allEditors[SkillFields.StatusFieldIndex].Badge = SkillFieldGuide.StatusBadge;
+                warning = SkillFieldGuide.PowerWarning(category, power);
+
+                FieldEditor helpField = _hoveredField ?? _focusedField;
+                int helpIndex = helpField != null ? FindBaseFieldIndex(helpField) : -1;
+                if (helpIndex >= 0)
+                {
+                    title = "字段说明";
+                    text = FieldHelpText(helpIndex, category);
+                }
+                else
+                {
+                    title = "类别说明";
+                    text = CategoryDescription;
+                }
+            }
+
+            // 这里不在属性 setter 内，不能依赖 CallerMemberName，属性名必须显式给出。
+            SetField(ref _contextHelpTitle, title, "ContextHelpTitle");
+            SetField(ref _contextHelpText, text, "ContextHelpText");
+            if (SetField(ref _powerWarningText, warning, "PowerWarningText"))
+                RaisePropertyChanged("HasPowerWarning");
+        }
+
+        private string FieldHelpText(int fieldIndex, int category)
+        {
+            switch (fieldIndex)
+            {
+                case SkillFields.PowerFieldIndex:
+                    return SkillFieldGuide.PowerHelp(category, _allEditors[fieldIndex].Value);
+                case SkillFields.CritFieldIndex:
+                    return SkillFieldGuide.CritHelp(_allEditors[fieldIndex].Value);
+                case SkillFields.StatusFieldIndex:
+                    return SkillFieldGuide.StatusHelp(_allEditors[fieldIndex].Value);
+                case SkillFields.CategoryFieldIndex:
+                    return "类别：" + CategoryDescription + " 下拉框聚焦后可用滚轮逐项切换。";
+                default:
+                    return _allEditors[fieldIndex].Hint ?? string.Empty;
+            }
+        }
+
         private int CurrentSkillValue(int fieldIndex)
         {
             if (_selectedIndex < 0 || _selectedIndex >= Skills.Count) return 0;
@@ -636,6 +733,7 @@ namespace ShuiHuEdit.App.ViewModels.Human
             RaisePropertyChanged("IsDirty");
             RaisePropertyChanged("ChangedText");
             RaisePropertyChanged("CategoryDescription");
+            RefreshFieldSemantics();
             if (_onChanged != null) _onChanged();
         }
 

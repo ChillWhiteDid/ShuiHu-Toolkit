@@ -215,6 +215,7 @@
                                            Foreground="{StaticResource Brush.Warn}"
                                            TextWrapping="Wrap" LineHeight="18" />
                             </Border>
+                            <!-- 基础字段说明统一显示在下方的说明条（悬停/焦点驱动），这里不再挂 ToolTip。逐段表仍保留提示。 -->
                             <ItemsControl ItemsSource="{Binding Fields}" IsEnabled="{Binding HasSelection}">
                                 <ItemsControl.ItemsPanel>
                                     <ItemsPanelTemplate>
@@ -223,15 +224,18 @@
                                 </ItemsControl.ItemsPanel>
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <StackPanel Orientation="Horizontal" Margin="0,2,8,2">
+                                        <StackPanel Orientation="Horizontal" Margin="0,2,8,2"
+                                                    MouseEnter="OnFieldMouseEnter"
+                                                    MouseLeave="OnFieldMouseLeave">
                                             <TextBlock Text="{Binding Label}" Style="{StaticResource Text.FieldLabel}"
-                                                       Width="66" ToolTip="{Binding Hint}" />
+                                                       Width="66" />
                                             <TextBox Style="{StaticResource FieldBox}" Width="58"
                                                      IsEnabled="{Binding IsEnabled}"
                                                      Visibility="{Binding IsNumericInput, Converter={StaticResource BoolToVis}}"
                                                      Text="{Binding Text, UpdateSourceTrigger=LostFocus}"
-                                                     ToolTip="{Binding Hint}"
-                                                     KeyDown="OnFieldKeyDown" />
+                                                     KeyDown="OnFieldKeyDown"
+                                                     GotKeyboardFocus="OnFieldGotKeyboardFocus"
+                                                     LostKeyboardFocus="OnFieldLostKeyboardFocus" />
                                             <ComboBox Width="160"
                                                       IsEnabled="{Binding IsEnabled}"
                                                       IsSynchronizedWithCurrentItem="False"
@@ -239,20 +243,58 @@
                                                       ItemsSource="{Binding Choices}"
                                                       SelectedItem="{Binding SelectedChoice, Mode=TwoWay}"
                                                       DisplayMemberPath="Display"
-                                                      ToolTip="{Binding Hint}"
-                                                      PreviewMouseWheel="OnFieldComboPreviewMouseWheel" />
+                                                      PreviewMouseWheel="OnFieldComboPreviewMouseWheel"
+                                                      GotKeyboardFocus="OnFieldGotKeyboardFocus"
+                                                      LostKeyboardFocus="OnFieldLostKeyboardFocus" />
                                             <TextBlock Text="{Binding RangeText}" Style="{StaticResource Text.Faint}"
                                                        Width="48" Margin="4,0,0,0" VerticalAlignment="Center"
                                                        Visibility="{Binding IsNumericInput, Converter={StaticResource BoolToVis}}"
                                                        TextTrimming="CharacterEllipsis" ToolTip="{Binding RangeText}" />
+                                            <Border Visibility="{Binding HasBadge, Converter={StaticResource BoolToVis}}"
+                                                    Background="{StaticResource Brush.PanelAlt}"
+                                                    BorderBrush="{StaticResource Brush.Border}" BorderThickness="1"
+                                                    CornerRadius="3" Padding="4,0" Margin="6,0,0,0"
+                                                    VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Badge}"
+                                                           Foreground="{StaticResource Brush.TextFaint}"
+                                                           FontSize="11" />
+                                            </Border>
                                         </StackPanel>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
-                            <TextBlock Style="{StaticResource Text.Faint}" TextWrapping="Wrap" Margin="0,6,8,0"
-                                       Visibility="{Binding HasSelection, Converter={StaticResource BoolToVis}}">
-                                <Run Text="类别说明：" /><Run Text="{Binding CategoryDescription, Mode=OneWay}" />
-                            </TextBlock>
+                            <Border Background="{StaticResource Brush.PanelAlt}"
+                                    BorderBrush="{StaticResource Brush.Border}" BorderThickness="1"
+                                    CornerRadius="4" Padding="8,6" Margin="0,6,8,0" MinHeight="40"
+                                    Visibility="{Binding HasSelection, Converter={StaticResource BoolToVis}}">
+                                <StackPanel>
+                                    <DockPanel LastChildFill="True">
+                                        <TextBlock x:Name="SkillHelpTitle" DockPanel.Dock="Left"
+                                                   Text="{Binding ContextHelpTitle, Mode=OneWay}"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{StaticResource Brush.TextDim}"
+                                                   VerticalAlignment="Top" />
+                                        <TextBlock DockPanel.Dock="Left" Text="："
+                                                   Foreground="{StaticResource Brush.TextDim}"
+                                                   VerticalAlignment="Top" />
+                                        <TextBlock x:Name="SkillHelpBody"
+                                                   Text="{Binding ContextHelpText, Mode=OneWay}"
+                                                   Foreground="{StaticResource Brush.Text}"
+                                                   TextWrapping="Wrap" LineHeight="18" />
+                                    </DockPanel>
+                                    <DockPanel x:Name="SkillPowerWarningPanel" LastChildFill="True"
+                                               Margin="0,3,0,0"
+                                               Visibility="{Binding HasPowerWarning, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock DockPanel.Dock="Left" Text="⚠ "
+                                                   Foreground="{StaticResource Brush.Warn}"
+                                                   VerticalAlignment="Top" />
+                                        <TextBlock x:Name="SkillPowerWarningText"
+                                                   Text="{Binding PowerWarningText, Mode=OneWay}"
+                                                   Foreground="{StaticResource Brush.Warn}"
+                                                   TextWrapping="Wrap" LineHeight="18" />
+                                    </DockPanel>
+                                </StackPanel>
+                            </Border>
                             <TextBlock Style="{StaticResource Text.Faint}" TextWrapping="Wrap" Margin="0,6,0,0"
                                        Text="{Binding ResourceSelectionHint}" />
                         </StackPanel>
