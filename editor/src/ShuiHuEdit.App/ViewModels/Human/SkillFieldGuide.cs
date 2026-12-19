@@ -30,7 +30,7 @@ namespace ShuiHuEdit.App.ViewModels.Human
             return category >= 0 && category <= 7;
         }
 
-        /// <summary>回复类别（8 = 气力回复，9 / 11 = 体力回复）。</summary>
+        /// <summary>回复类别（8 = 气力回复；9 = 体力回复·动作结束触发；11 = 体力回复·段表触发）。</summary>
         public static bool IsRecoveryCategory(int category)
         {
             return category == 8 || category == 9 || category == 11;
@@ -57,10 +57,10 @@ namespace ShuiHuEdit.App.ViewModels.Human
                 case 5:
                 case 6: return "攻击；影响范围为直线；施放时有固定音效。";
                 case 7: return "攻击；影响范围为菱形环；施放时有固定音效。";
-                case 8: return "气力回复；AI 自动选技不使用；不走逐段结算。";
-                case 9: return "体力回复；AI 自动选技不使用；不走逐段结算。";
+                case 8: return "气力回复；动作结束时自动触发，段表不参与结算；AI 自动选技不使用。";
+                case 9: return "体力回复；动作结束时自动触发，段表不参与结算；AI 自动选技不使用。";
                 case 10: return "特殊（偷取类）；范围规则的细节仍待确认。";
-                case 11: return "体力回复；AI 自动选技不使用；与 9 的具体差异尚未确认。";
+                case 11: return "体力回复；由段表触发帧触发（需特效号非 0 且有非 0 倍率段），动作结束不自动触发；AI 自动选技不使用。";
                 default:
                     return "当前类别值 " + category.ToString(CultureInfo.InvariantCulture) +
                            " 不在标准范围 0–11 内；请改选标准类别。";
@@ -83,14 +83,15 @@ namespace ShuiHuEdit.App.ViewModels.Human
             }
             if (category == 9)
             {
-                return "威力（体力回复）：这里作为回复量除数，回复体力 = 最大体力 ÷ 威力；" +
+                return "威力（体力回复，动作结束触发）：这里作为回复量除数，回复体力 = 最大体力 ÷ 威力；" +
                        "当前威力 " + value + "，数值越大回复越少。0 会按 1 处理；负值效果未确认。";
             }
             if (category == 11)
             {
-                return "威力（体力回复，类别 11 与 9 的差异待确认）：这里作为回复量除数，" +
+                return "威力（体力回复，段表触发）：这里作为回复量除数，" +
                        "回复体力 = 最大体力 ÷ 威力；当前威力 " + value +
-                       "，数值越大回复越少。0 会按 1 处理；负值效果未确认。";
+                       "，数值越大回复越少。触发帧倍率非 0 只决定是否触发，不缩放回复量；" +
+                       "0 会按 1 处理；负值效果未确认。";
             }
             if (category == 10)
             {

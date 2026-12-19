@@ -646,6 +646,16 @@ namespace ShuiHuEdit.App
                                 }
                                 sb.AppendLine("category OK : 12 个功能标签下拉；当前 " + currentCategory +
                                               "；说明「" + baseVm.CategoryDescription + "」");
+                                string endTriggerHint =
+                                    ViewModels.Human.SkillFieldGuide.CategoryDescription(9);
+                                string segmentTriggerHint =
+                                    ViewModels.Human.SkillFieldGuide.CategoryDescription(11);
+                                if (endTriggerHint.IndexOf("动作结束", StringComparison.Ordinal) < 0 ||
+                                    endTriggerHint.IndexOf("段表不参与", StringComparison.Ordinal) < 0 ||
+                                    segmentTriggerHint.IndexOf("段表触发帧", StringComparison.Ordinal) < 0 ||
+                                    segmentTriggerHint.IndexOf("动作结束不自动", StringComparison.Ordinal) < 0)
+                                    throw new InvalidOperationException("回复类别 9/11 的触发差异说明不完整");
+                                sb.AppendLine("recovery category trigger OK : 9 动作结束自动触发；11 段表触发帧触发");
 
                                 // 通用说明条的选择控制器：悬停优先、聚焦清除悬停、失焦保留悬停、重置。
                                 object helpKeyA = new object();

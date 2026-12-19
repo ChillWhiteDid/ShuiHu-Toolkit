@@ -222,7 +222,9 @@ else { Write-Host '               （-Persist 常驻模式：退出后保留）'
 Write-Host ''
 
 # ---------------------------------------------------------------- 启动游戏
-Get-Process -Name 'ShuiHu*','_inmmserv' -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Kill() } catch { } }
+Get-Process -Name 'ShuiHu*','_inmmserv' -ErrorAction SilentlyContinue |
+    Where-Object { $_.ProcessName -ne 'ShuiHuEdit' } |
+    ForEach-Object { try { $_.Kill() } catch { } }
 Start-Sleep -Milliseconds 300
 # 启动游戏：用 Start-Process（走 ShellExecute，不继承本脚本的 stdout/控制台句柄）。
 # 若用 Process.Start / Start-Process -RedirectStandardOutput，子进程会继承外层管道，

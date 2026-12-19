@@ -16,7 +16,8 @@
 - [`doc/shim/逻辑层调试接口.md`](doc/shim/逻辑层调试接口.md)——逻辑层开关、测试命令与 JSONL 日志（I-01 / I-02；含指令环 7 按钮、F11、店铺/系统菜单别名、I-03 流程表/条件规则/关卡表/扩表/分支映射/读档入口，I-04 技能/形状/资源事件）
 - [`doc/shim/逻辑层关卡包格式.md`](doc/shim/逻辑层关卡包格式.md)——I-03 自定义关卡包（JSON manifest → 关卡文件/流程表/分支表）格式与转换器
 - [`doc/shim/逻辑层技能覆盖格式.md`](doc/shim/逻辑层技能覆盖格式.md)——I-04 技能记录覆盖、任意形状与逐段特效（`logic-skills.txt` 字段、事件与边界）
-- [`doc/shim/逻辑层资源格式.md`](doc/shim/逻辑层资源格式.md)——I-04 追加 MAN 动作组 / EFFECT 特效编号的后处理工具、LIB 布局与边界
+- [`doc/shim/逻辑层资源格式.md`](doc/shim/逻辑层资源格式.md)——MAN 动作组追加、LIB 布局、旧 EFFECT 追加工具与边界
+- [`doc/shim/扩展特效包格式.md`](doc/shim/扩展特效包格式.md)——A 方案拓展特效独立包：`bin\effects-ext` 清单、编辑器导入、命中/音效与运行时合并
 - [`doc/shim/发布流程.md`](doc/shim/发布流程.md)——打 tag / 打包 / 发 Release 的操作手册（附录含**发版记录**表）
 - [`doc/editor/使用说明.md`](doc/editor/使用说明.md)——**数据编辑器**面向使用者：页面与 PAB 脚本编辑怎么用、备份与恢复、注意事项
 - [`doc/editor/开发说明.md`](doc/editor/开发说明.md)——编辑器实现约定：目录、构建、自检、CLI 表面、页面契约

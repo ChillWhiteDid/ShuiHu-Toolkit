@@ -29,7 +29,7 @@ namespace ShuiHuEdit.Core
 
         private const int TableItemSize = 8;
 
-        private FileStream _fp;      // 保持打开的 EFFECT.LIB，载荷按需 seek 读
+        private Stream _fp;          // 保持打开的 EFFECT.LIB / 内存合并库，载荷按需 seek 读
         private byte[] _idx;         // count × 19 B 条目索引
         private byte[] _tblB;        // nb × 8 B（特效号 → 条目区间）
         private long _size;          // 文件字节数
@@ -59,62 +59,7 @@ namespace ShuiHuEdit.Core
             try
             {
                 fp = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-                long size = fp.Length;
-                if (size < 15 + EntrySize) { fp.Dispose(); return -1; }
-
-                byte[] head = new byte[15];
-                if (!ReadExact(fp, 0, head, head.Length)) { fp.Dispose(); return -1; }
-                if (head[0] != (byte)'L' || head[1] != (byte)'I' || head[2] != (byte)'B' || head[3] != 0)
-                {
-                    fp.Dispose();
-                    return -1;
-                }
-
-                int count = ByteUtil.U16(head, 5);
-                int nb = ByteUtil.U16(head, 7);
-                int na = ByteUtil.U16(head, 9);
-                long tblA = ByteUtil.U32(head, 11);
-
-                // 结构自洽：表A(na×8) + 表B(nb×8) + 索引(count×19) 必须正好铺到文件尾
-                long tableStart = tblA + (long)na * TableItemSize + (long)nb * TableItemSize;
-                if (count <= 0 || nb <= 0 || tblA < 15) { fp.Dispose(); return -1; }
-                if (tableStart < 15 || tableStart > size) { fp.Dispose(); return -1; }
-                if (tableStart + (long)count * EntrySize != size) { fp.Dispose(); return -1; }
-
-                var idx = new byte[count * EntrySize];
-                if (!ReadExact(fp, tableStart, idx, idx.Length)) { fp.Dispose(); return -1; }
-
-                var tblB = new byte[nb * TableItemSize];
-                if (!ReadExact(fp, tblA + (long)na * TableItemSize, tblB, tblB.Length))
-                {
-                    fp.Dispose();
-                    return -1;
-                }
-
-                // 每条目的载荷都必须落在 [15, tableStart) 内
-                for (int i = 0; i < count; i++)
-                {
-                    int b = i * EntrySize;
-                    long off = ByteUtil.U32(idx, b + 0);
-                    long len = ByteUtil.U32(idx, b + 15);
-                    if (off < 15 || len <= 0 || off > tableStart || len > tableStart - off)
-                    {
-                        fp.Dispose();
-                        return -1;
-                    }
-                }
-
-                e = new ShEffect
-                {
-                    _fp = fp,
-                    _idx = idx,
-                    _tblB = tblB,
-                    _size = size,
-                    Count = count,
-                    Na = na,
-                    Nb = nb
-                };
-                return 0;
+                return OpenFromStream(fp, out e);
             }
             catch (IOException) { return -1; }
             catch (UnauthorizedAccessException) { return -1; }
@@ -126,6 +71,83 @@ namespace ShuiHuEdit.Core
             {
                 if (e == null && fp != null) { try { fp.Dispose(); } catch (Exception) { } }
             }
+        }
+
+        /// <summary>
+        /// 从内存中的完整 LIB 字节打开（预览合并库使用；不写临时文件）。
+        /// 返回码与 <see cref="Open"/> 相同；调用方关闭 <see cref="Close"/> 后释放内存流。
+        /// </summary>
+        public static int OpenMemory(byte[] data, out ShEffect e)
+        {
+            e = null;
+            if (data == null) return -1;
+            MemoryStream fp = null;
+            try
+            {
+                fp = new MemoryStream(data, false);
+                return OpenFromStream(fp, out e);
+            }
+            catch (IOException) { return -1; }
+            catch (ArgumentException) { return -1; }
+            catch (NotSupportedException) { return -1; }
+            catch (System.Security.SecurityException) { return -1; }
+            catch (OutOfMemoryException) { e = null; return -2; }
+            finally
+            {
+                if (e == null && fp != null) { try { fp.Dispose(); } catch (Exception) { } }
+            }
+        }
+
+        private static int OpenFromStream(Stream fp, out ShEffect e)
+        {
+            e = null;
+            long size = fp.Length;
+            if (size < 15 + EntrySize) return -1;
+
+            byte[] head = new byte[15];
+            if (!ReadExact(fp, 0, head, head.Length)) return -1;
+            if (head[0] != (byte)'L' || head[1] != (byte)'I' || head[2] != (byte)'B' || head[3] != 0)
+                return -1;
+
+            int count = ByteUtil.U16(head, 5);
+            int nb = ByteUtil.U16(head, 7);
+            int na = ByteUtil.U16(head, 9);
+            long tblA = ByteUtil.U32(head, 11);
+
+            // 结构自洽：表A(na×8) + 表B(nb×8) + 索引(count×19) 必须正好铺到文件尾
+            long tableStart = tblA + (long)na * TableItemSize + (long)nb * TableItemSize;
+            if (count <= 0 || nb <= 0 || tblA < 15) return -1;
+            if (tableStart < 15 || tableStart > size) return -1;
+            if (tableStart + (long)count * EntrySize != size) return -1;
+
+            var idx = new byte[count * EntrySize];
+            if (!ReadExact(fp, tableStart, idx, idx.Length)) return -1;
+
+            var tblB = new byte[nb * TableItemSize];
+            if (!ReadExact(fp, tblA + (long)na * TableItemSize, tblB, tblB.Length))
+                return -1;
+
+            // 每条目的载荷都必须落在 [15, tableStart) 内
+            for (int i = 0; i < count; i++)
+            {
+                int b = i * EntrySize;
+                long off = ByteUtil.U32(idx, b + 0);
+                long len = ByteUtil.U32(idx, b + 15);
+                if (off < 15 || len <= 0 || off > tableStart || len > tableStart - off)
+                    return -1;
+            }
+
+            e = new ShEffect
+            {
+                _fp = fp,
+                _idx = idx,
+                _tblB = tblB,
+                _size = size,
+                Count = count,
+                Na = na,
+                Nb = nb
+            };
+            return 0;
         }
 
         /// <summary>关闭文件句柄（可重复调用）。</summary>
@@ -223,7 +245,7 @@ namespace ShuiHuEdit.Core
             return 0;
         }
 
-        private static bool ReadExact(FileStream fp, long offset, byte[] buf, int count)
+        private static bool ReadExact(Stream fp, long offset, byte[] buf, int count)
         {
             if (fp == null || buf == null) return false;
             if (offset < 0 || count < 0 || offset > fp.Length || count > fp.Length - offset) return false;

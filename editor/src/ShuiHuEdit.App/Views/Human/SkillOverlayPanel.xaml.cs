@@ -276,80 +276,83 @@ namespace ShuiHuEdit.App.Views.Human
             }
         }
 
-        private void OnCreateEffectClick(object sender, RoutedEventArgs e)
+        private void OnImportEffectClick(object sender, RoutedEventArgs e)
         {
             var vm = DataContext as SkillOverlayViewModel;
             if (vm == null || vm.Workspace == null) return;
-            int frames;
-            if (!int.TryParse((vm.NewEffectFramesText ?? string.Empty).Trim(),
-                              NumberStyles.Integer, CultureInfo.InvariantCulture, out frames) ||
-                frames < 1 || frames > 255)
+            SkillOverlayWorkspace workspace = vm.Workspace;
+            Window owner = Window.GetWindow(this);
+            if (string.IsNullOrEmpty(workspace.ExtensionPackDirectory))
             {
-                MessageBox.Show("特效帧数必须是 1..255 的整数。", "ShuiHuEdit — 追加特效",
+                MessageBox.Show("未找到逻辑层 bin 目录，无法写拓展特效包。", "ShuiHuEdit — 导入拓展特效",
                     MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
-            SkillOverlayWorkspace workspace = vm.Workspace;
-            string effectPath = workspace.EffectPath;
-            if (string.IsNullOrEmpty(effectPath) || !File.Exists(effectPath))
+
+            string sourceDir;
+            using (var dlg = new System.Windows.Forms.FolderBrowserDialog())
             {
-                MessageBox.Show("找不到 Data\\EFFECT.LIB，无法追加特效。", "ShuiHuEdit — 追加特效",
+                dlg.Description = "选择特效修改素材目录（含 manifest.json、frames_rgba 与可选 sound）";
+                dlg.ShowNewFolderButton = false;
+                if (!string.IsNullOrEmpty(workspace.DataDirectory))
+                {
+                    string parent = Path.GetDirectoryName(workspace.DataDirectory);
+                    if (!string.IsNullOrEmpty(parent) && Directory.Exists(parent))
+                        dlg.SelectedPath = parent;
+                }
+                if (dlg.ShowDialog() != System.Windows.Forms.DialogResult.OK) return;
+                sourceDir = dlg.SelectedPath;
+            }
+            if (!File.Exists(Path.Combine(sourceDir, "manifest.json")))
+            {
+                MessageBox.Show("所选目录没有 manifest.json，无法作为特效素材包导入。", "ShuiHuEdit — 导入拓展特效",
                     MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
-            var lines = new List<string>
-            {
-                "目标文件：EFFECT.LIB",
-                "新特效号：" + (workspace.Inventory != null
-                    ? (workspace.Inventory.Effects.Count + 1).ToString(CultureInfo.InvariantCulture)
-                    : "（按文件当前表B 末尾追加）"),
-                "帧数：" + frames.ToString(CultureInfo.InvariantCulture),
-                "帧尺寸/锚点：复制当前 EFFECT 条目 0",
-                "新帧编码：RLE-A，测试图形（红/白菱形）",
-                "写前自动备份 EFFECT.LIB_时间戳.bak；写后重读校验"
-            };
-            string extra = workspace.IsGameRunning
-                ? "⚠ 检测到游戏正在运行：请先关闭游戏；新特效必须重启游戏才会加载。"
-                : "会修改 Data\\EFFECT.LIB 原文件（自动备份）；新特效需重启游戏才会加载。";
-            Window owner = Window.GetWindow(this);
-            if (!DialogFx.ConfirmWrite(owner, "追加 EFFECT 特效", effectPath, lines, extra)) return;
 
-            RaiseResourceWriteStarting();
+            string packPath = Path.Combine(workspace.ExtensionPackDirectory, EffectExtensionPack.ManifestFileName);
+            string question =
+                "素材目录：\r\n" + sourceDir + "\r\n\r\n" +
+                "将把 manifest.json 声明的帧与音效追加到：\r\n" + packPath + "\r\n\r\n" +
+                "不会改写 Data\\EFFECT.LIB / MAN.LIB；导入后还需保存 logic-skills 并重启游戏才会生效。";
+            if (workspace.IsGameRunning)
+                question += "\r\n\r\n⚠ 检测到游戏正在运行：新拓展特效需重启游戏才会加载。";
+            if (MessageBox.Show(owner, question, "ShuiHuEdit — 导入拓展特效",
+                    MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
+                return;
+
+            ExtensionEffectImportResult result;
             try
             {
-                EffectAppendResult result;
-                try
-                {
-                    result = workspace.CreateEffect(frames);
-                }
-                catch (Exception ex)
-                {
-                    DialogFx.Error(owner, "ShuiHuEdit — 追加特效", "追加失败：" + ex.Message);
-                    return;
-                }
-
-                vm.RefreshResources();
-                string selectNote;
-                string selectError;
-                if (vm.SelectNewEffect(result.NewEffectId, out selectError))
-                    selectNote = "已为当前技能选择整招新特效 " + result.NewEffectId + "。";
-                else
-                    selectNote = "新特效已写入，但未自动选中：" + selectError;
-                RaiseResourcesChanged();
-
-                string msg = "已追加特效号 " + result.NewEffectId + "（" + result.Frames + " 帧，" +
-                             result.FrameWidth + "×" + result.FrameHeight + "）。\r\n" +
-                             "EFFECT.LIB 备份：" + Path.GetFileName(result.BackupPath) + "\r\n" +
-                             "写后校验通过；条目 " + result.EntryCountBefore + " → " + result.EntryCountAfter + "。\r\n" +
-                             selectNote + "\r\n" +
-                             "请保存拓展修改并重启游戏（hook 启动时一次性加载资源与 logic-skills）。" +
-                             (workspace.InventoryError != null ? "\r\n资源清单重新读取提示：" + workspace.InventoryError : string.Empty);
-                DialogFx.Info(owner, "ShuiHuEdit — 追加特效", msg);
+                result = workspace.ImportEffectFromPackage(sourceDir);
             }
-            finally
+            catch (Exception ex)
             {
-                RaiseResourceWriteFinished();
+                DialogFx.Error(owner, "ShuiHuEdit — 导入拓展特效", "导入失败：" + ex.Message);
+                return;
             }
+
+            vm.RefreshResources();
+            string selectNote;
+            string selectError;
+            if (vm.SelectNewEffect(result.NewEffectId, out selectError))
+                selectNote = "已为当前技能选择整招拓展特效 " + result.NewEffectId + "。";
+            else
+                selectNote = "拓展特效已写入，但未自动选中：" + selectError;
+            RaiseResourcesChanged();
+
+            string msg = "已导入拓展特效 " + result.NewEffectId +
+                         "（" + result.Name + "，" + result.FrameCount + " 帧，hit=" + result.Hit +
+                         (result.SoundCopied ? "，音效已复制" : "，无音效") + "）。\r\n" +
+                         "拓展包：" + result.PackFilePath + "\r\n" +
+                         (result.BackupPath != null
+                             ? "pack.txt 备份：" + Path.GetFileName(result.BackupPath) + "\r\n"
+                             : string.Empty) +
+                         "原版 EFFECT.LIB / MAN.LIB 未改写。\r\n" +
+                         selectNote + "\r\n" +
+                         "请保存拓展修改并重启游戏（hook 启动时合并 bin\\effects-ext）。" +
+                         (workspace.InventoryError != null ? "\r\n资源清单重新读取提示：" + workspace.InventoryError : string.Empty);
+            DialogFx.Info(owner, "ShuiHuEdit — 导入拓展特效", msg);
         }
 
         private static int CountActionGroups(SkillOverlayWorkspace workspace, int classIndex)

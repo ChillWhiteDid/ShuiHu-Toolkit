@@ -98,7 +98,7 @@
                 <TextBlock Text="新特效 / 新动作" Style="{StaticResource Text.CardTitle}"
                            Margin="0,0,0,3" />
                 <TextBlock Style="{StaticResource Text.Faint}" TextWrapping="Wrap"
-                           Text="原版动作块与特效号只在「基础修改」页选择原版资源。这里把新增 MAN 动作组 / EFFECT 特效引用到当前技能：新动作会覆盖整招的动作组，整招新特效会覆盖基础特效号；逐段 fx 仍可在下方继续覆盖。" />
+                           Text="原版动作块与特效号只在「基础修改」页选择原版资源。这里把新增 MAN 动作组 / 拓展特效包里的自定义特效引用到当前技能：新动作会覆盖整招的动作组，整招新特效会覆盖基础特效号；逐段 fx 仍可在下方继续覆盖。拓展特效来自 bin\effects-ext，不改写原版 EFFECT.LIB。" />
                 <Grid Margin="0,7,0,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="90" />
@@ -128,7 +128,7 @@
 
                 <Border Height="1" Background="{StaticResource Brush.Border}" Margin="0,4,0,6" />
                 <TextBlock Style="{StaticResource Text.Faint}" TextWrapping="Wrap"
-                           Text="追加资源（写 Data\MAN.LIB / EFFECT.LIB，自动备份并重读校验；游戏需重启才加载新资源）：" />
+                           Text="追加动作组（写 Data\MAN.LIB，自动备份并重读校验；游戏需重启才加载）：" />
                 <WrapPanel Orientation="Horizontal" Margin="0,6,0,0">
                     <StackPanel Orientation="Horizontal" Margin="0,2,14,2"
                                 IsEnabled="{Binding CanCreateActionGroup}">
@@ -142,20 +142,18 @@
                                 Click="OnCreateActionClick"
                                 ToolTip="向 MAN.LIB 追加一个动作组（复制源动作组的四个朝向帧）" />
                     </StackPanel>
-                    <StackPanel Orientation="Horizontal" Margin="0,2,0,2"
-                                IsEnabled="{Binding CanCreateEffect}">
-                        <TextBlock Text="特效帧数" Style="{StaticResource Text.FieldLabel}" VerticalAlignment="Center" />
-                        <TextBox Width="46" Height="26"
-                                 infra:NumericWheel.IsEnabled="True"
-                                 infra:NumericWheel.Minimum="1"
-                                 infra:NumericWheel.Maximum="255"
-                                 Text="{Binding NewEffectFramesText, UpdateSourceTrigger=PropertyChanged}"
-                                 ToolTip="测试图形特效的帧数（1..255）" />
-                        <Button Content="追加特效…" Width="96" Margin="6,0,0,0"
-                                Click="OnCreateEffectClick"
-                                ToolTip="向 EFFECT.LIB 追加一个测试图形特效" />
-                    </StackPanel>
                 </WrapPanel>
+                <Border Height="1" Background="{StaticResource Brush.Border}" Margin="0,4,0,6" />
+                <TextBlock Style="{StaticResource Text.Faint}" TextWrapping="Wrap"
+                           Text="拓展特效包（只写 bin\effects-ext；原版 EFFECT.LIB / MAN.LIB 只读；游戏重启时由 hook 读取 pack.txt 并合并加载）：" />
+                <WrapPanel Orientation="Horizontal" Margin="0,6,0,0">
+                    <Button Content="导入特效素材包…" Width="132" Margin="0,2,0,2"
+                            IsEnabled="{Binding CanImportEffect}"
+                            Click="OnImportEffectClick"
+                            ToolTip="选择含 manifest.json、frames_rgba 与可选 sound 的导出素材目录，追加为新的拓展特效编号" />
+                </WrapPanel>
+                <TextBlock Style="{StaticResource Text.Faint}" TextWrapping="Wrap" Margin="0,4,0,0"
+                           Text="导入时读取 manifest.json 与 frames_rgba PNG，并按 Data\DEFAULT.PAL 精确映射到 8bpp 索引（只能有不透明/全透明两种 alpha）。每次导入追加一个新特效编号，不覆盖已有素材或原版文件。" />
             </StackPanel>
         </Border>
 

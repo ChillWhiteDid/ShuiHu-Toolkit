@@ -48,7 +48,8 @@ namespace ShuiHuEdit.Core
         /// </summary>
         /// <exception cref="ArgumentNullException">任一库为 null。</exception>
         /// <exception cref="InvalidOperationException">MAN/EFFECT 未打开/为空，或动作组读取失败。</exception>
-        public static SkillResourceInventory Read(ShMan man, ShEffect effect)
+        public static SkillResourceInventory Read(ShMan man, ShEffect effect,
+                                                  EffectExtensionPack extensionPack = null)
         {
             if (man == null) throw new ArgumentNullException("man");
             if (effect == null) throw new ArgumentNullException("effect");
@@ -83,6 +84,14 @@ namespace ShuiHuEdit.Core
                 var info = new EffectResourceInfo(effectId, effect.FrameCount(effectId - 1), isOriginal);
                 effects.Add(info);
                 if (isOriginal) originalEffects.Add(info);
+            }
+            if (extensionPack != null)
+            {
+                for (int i = 0; i < extensionPack.Effects.Count; i++)
+                {
+                    ExtensionEffect ext = extensionPack.Effects[i];
+                    effects.Add(new EffectResourceInfo(ext.EffectId, ext.Frames.Count, false, ext.Name));
+                }
             }
 
             return new SkillResourceInventory(actionGroups, originalActionGroups, effects, originalEffects);
@@ -155,11 +164,12 @@ namespace ShuiHuEdit.Core
     /// <summary>一个 EFFECT 特效编号的只读描述。</summary>
     public sealed class EffectResourceInfo
     {
-        internal EffectResourceInfo(int effectId, int frameCount, bool isOriginal)
+        internal EffectResourceInfo(int effectId, int frameCount, bool isOriginal, string name = null)
         {
             EffectId = effectId;
             FrameCount = frameCount;
             IsOriginal = isOriginal;
+            Name = name;
         }
 
         /// <summary>特效号（1 基；= 技能 +0x06 / 每段 fx 的值）。</summary>
@@ -170,5 +180,8 @@ namespace ShuiHuEdit.Core
 
         /// <summary>是否落在原版 EFFECT 基线（1..60）内。</summary>
         public bool IsOriginal { get; private set; }
+
+        /// <summary>拓展特效包里显示用的名称；原版或旧式追加特效为 null。</summary>
+        public string Name { get; private set; }
     }
 }

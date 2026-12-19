@@ -10,8 +10,8 @@ namespace ShuiHuEdit.App.Views.Human
 {
     /// <summary>
     /// 一次技能释放预览的输入快照和资源句柄：读取基础技能 + 可选的 logic-skills 定义，
-    /// 打开 DEFAULT.PAL / MAN.LIB / EFFECT.LIB，供页内预览和「放大窗口」共用。
-    /// 页面数据、覆盖定义、逐段 fx 和形状都只在这里合成一次，预览控件不自己读文件。
+    /// 打开 DEFAULT.PAL / MAN.LIB / EFFECT.LIB（有拓展特效包时改用内存合并库，不写临时文件），供页内预览和
+    /// 「放大窗口」共用。页面数据、覆盖定义、逐段 fx 和形状都只在这里合成一次，预览控件不自己读文件。
     /// </summary>
     public sealed class SkillPreviewSession : IDisposable
     {
@@ -98,6 +98,7 @@ namespace ShuiHuEdit.App.Views.Human
 
             ShEffect eff = null;
             bool keepResources = false;
+            bool usedExtensionPack = false;
             try
             {
                 SkillOverlayDefinition def = workspace.Document.Find(classIndex, skillIndex);
@@ -147,7 +148,14 @@ namespace ShuiHuEdit.App.Views.Human
                 if (needEffect)
                 {
                     string effPath = Path.Combine(dataDir, "EFFECT.LIB");
-                    if (ShEffect.Open(effPath, out eff) != 0) eff = null; // 特效库缺失：仍可预览人物动作
+                    EffectExtensionPack extPack = workspace.ExtensionPack;
+                    if (extPack != null && extPack.Effects.Count > 0 && File.Exists(effPath))
+                    {
+                        byte[] merged = extPack.BuildMergedEffectLibrary(File.ReadAllBytes(effPath));
+                        usedExtensionPack = true;
+                        if (ShEffect.OpenMemory(merged, out eff) != 0) eff = null;
+                    }
+                    else if (ShEffect.Open(effPath, out eff) != 0) eff = null; // 特效库缺失：仍可预览人物动作
                 }
 
                 string title = "技能释放预览 — " + skillName +
@@ -195,6 +203,8 @@ namespace ShuiHuEdit.App.Views.Human
                   .Append(def != null && def.HasOverrides
                       ? "已应用 logic-skills.txt（含未保存编辑）"
                       : "无（使用基础值）");
+                if (usedExtensionPack)
+                    sb.Append("\r\n特效预览：内存合并 bin\\effects-ext（仅预览，不写原版 EFFECT.LIB）");
                 if (def != null && def.HasBaseOverrides)
                     sb.Append("\r\n提示：该定义还保留了基础字段覆盖，游戏运行以覆盖后的有效值为准。");
                 sb.Append("\r\n背景为代码绘制的临时等距格子（与游戏 46×23 投影一致），不代表真实关卡。");

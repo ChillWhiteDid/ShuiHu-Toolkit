@@ -16,6 +16,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\ShuiHuEdit.Core\ShuiHuEdit.Core.csproj" />
+    <Reference Include="System.Drawing" />
   </ItemGroup>
 
 </Project>

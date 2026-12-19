@@ -32,7 +32,6 @@ namespace ShuiHuEdit.App.ViewModels.Human
         private FieldChoice _selectedActionChoice;
         private FieldChoice _selectedEffectChoice;
         private FieldChoice _selectedSourceAction;
-        private string _newEffectFramesText = "3";
 
         public SkillOverlayViewModel(ShHuman human, int classIndex, int skillIndex,
                                      SkillOverlayWorkspace workspace)
@@ -74,12 +73,6 @@ namespace ShuiHuEdit.App.ViewModels.Human
         public ObservableCollection<FieldChoice> EffectChoices { get; private set; }
         public ObservableCollection<FieldChoice> SourceActionChoices { get; private set; }
         public ObservableCollection<SkillOverlaySegmentRow> Segments { get; private set; }
-
-        public string NewEffectFramesText
-        {
-            get { return _newEffectFramesText; }
-            set { SetField(ref _newEffectFramesText, value ?? string.Empty); }
-        }
 
         public FieldChoice SelectedActionChoice
         {
@@ -245,11 +238,12 @@ namespace ShuiHuEdit.App.ViewModels.Human
             }
         }
 
-        public bool CanCreateEffect
+        public bool CanImportEffect
         {
             get
             {
                 return _workspace != null && _hasSelection &&
+                       _workspace.HasLogicDirectory &&
                        _workspace.HasEffectLibrary && _workspace.Inventory != null;
             }
         }
@@ -364,11 +358,14 @@ namespace ShuiHuEdit.App.ViewModels.Human
                     {
                         EffectResourceInfo e = inv.Effects[i];
                         if (e.IsOriginal) continue;
+                        string label = string.IsNullOrEmpty(e.Name)
+                            ? "新增特效 " + e.EffectId.ToString(CultureInfo.InvariantCulture)
+                            : "拓展特效 " + e.EffectId.ToString(CultureInfo.InvariantCulture) +
+                              " · " + e.Name;
                         EffectChoices.Add(new FieldChoice
                         {
                             Value = e.EffectId,
-                            Display = "新增特效 " + e.EffectId.ToString(CultureInfo.InvariantCulture) +
-                                      "（" + e.FrameCount.ToString(CultureInfo.InvariantCulture) + " 帧）"
+                            Display = label + "（" + e.FrameCount.ToString(CultureInfo.InvariantCulture) + " 帧）"
                         });
                         if (e.EffectId == current) found = true;
                     }
@@ -450,7 +447,7 @@ namespace ShuiHuEdit.App.ViewModels.Human
             RaisePropertyChanged("CanRevert");
             RaisePropertyChanged("CanPreview");
             RaisePropertyChanged("CanCreateActionGroup");
-            RaisePropertyChanged("CanCreateEffect");
+            RaisePropertyChanged("CanImportEffect");
             RaisePropertyChanged("DefinitionCountText");
             RaisePropertyChanged("ShapeCountText");
             RaisePropertyChanged("ShapeOutsideText");
@@ -765,11 +762,33 @@ namespace ShuiHuEdit.App.ViewModels.Human
                 int effectNew = 0;
                 for (int i = 0; i < inv.Effects.Count; i++)
                     if (!inv.Effects[i].IsOriginal) effectNew++;
-                return "MAN/EFFECT 可用：当前职业动作组 " +
-                       actionAll.ToString(CultureInfo.InvariantCulture) + "（新增 " +
-                       actionNew.ToString(CultureInfo.InvariantCulture) + "）· 特效 " +
-                       inv.Effects.Count.ToString(CultureInfo.InvariantCulture) + "（新增 " +
-                       effectNew.ToString(CultureInfo.InvariantCulture) + "）";
+                var sb = new StringBuilder();
+                sb.Append("MAN/EFFECT 可用：当前职业动作组 ")
+                  .Append(actionAll.ToString(CultureInfo.InvariantCulture)).Append("（新增 ")
+                  .Append(actionNew.ToString(CultureInfo.InvariantCulture)).Append("）· 特效 ")
+                  .Append(inv.Effects.Count.ToString(CultureInfo.InvariantCulture)).Append("（新增 ")
+                  .Append(effectNew.ToString(CultureInfo.InvariantCulture)).Append("）");
+                sb.Append("\n拓展特效包：");
+                if (!_workspace.HasLogicDirectory)
+                    sb.Append("未找到逻辑层 bin 目录");
+                else if (!string.IsNullOrEmpty(_workspace.ExtensionPackError))
+                    sb.Append(_workspace.ExtensionPackError);
+                else if (_workspace.ExtensionPack != null && _workspace.ExtensionPack.Effects.Count > 0)
+                {
+                    int extFrames = 0;
+                    for (int i = 0; i < _workspace.ExtensionPack.Effects.Count; i++)
+                        extFrames += _workspace.ExtensionPack.Effects[i].Frames.Count;
+                    sb.Append("bin\\effects-ext\\pack.txt（")
+                      .Append(_workspace.ExtensionPack.Effects.Count.ToString(CultureInfo.InvariantCulture))
+                      .Append(" 个特效 / ")
+                      .Append(extFrames.ToString(CultureInfo.InvariantCulture))
+                      .Append(" 帧）");
+                }
+                else if (_workspace.HasExtensionPackFile)
+                    sb.Append("bin\\effects-ext\\pack.txt 存在但没有特效");
+                else
+                    sb.Append("尚未导入（导入后只写 bin\\effects-ext，不改原版 EFFECT.LIB）");
+                return sb.ToString();
             }
         }
 

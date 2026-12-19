@@ -81,7 +81,7 @@ namespace ShuiHuEdit.App.ViewModels.Human
                 delegate(ShHuman h, int c, int i, int v) { return h.SetSkillSid(c, i, v); }, "技能号：由整条技能决定，不能单独修改；用右侧「加载整条技能…」选择来源并预览后，技能号会和其它字段一起更换。");
             Add(list, "类别", 0, 11,
                 delegate(ShHuman h, int c, int i) { return h.SkillCat(c, i); },
-                delegate(ShHuman h, int c, int i, int v) { return h.SetSkillCat(c, i, v); }, "技能类别：决定范围图案、技能性质（攻击 / 气力回复 / 体力回复）、施放音效和 AI 是否使用。聚焦后可用滚轮切换。");
+                delegate(ShHuman h, int c, int i, int v) { return h.SetSkillCat(c, i, v); }, "技能类别：决定范围图案、技能性质（攻击 / 气力回复 / 体力回复）、回复触发时机（动作结束 / 段表触发）、施放音效和 AI 是否使用。聚焦后可用滚轮切换。");
             Add(list, "学习等级", 1, 30,
                 delegate(ShHuman h, int c, int i) { return h.SkillLevel(c, i); },
                 delegate(ShHuman h, int c, int i, int v) { return h.SetSkillLevel(c, i, v); }, "学习等级：角色达到该等级后解锁并显示此技能。");

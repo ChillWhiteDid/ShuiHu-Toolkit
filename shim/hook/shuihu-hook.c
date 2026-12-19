@@ -2291,6 +2291,835 @@ static void load_skill_defs(void)
     }
 }
 
+/* ==========================================================================
+ * Extension effect packs (plan A).
+ *
+ * The editor writes raw indexed frames and a small text manifest under
+ * bin\effects-ext\.  At startup this hook:
+ *   1. reads the untouched original Data\EFFECT.LIB;
+ *   2. appends frames from the pack and writes a merged effect library to
+ *      bin\effect-ext.runtime.lib;
+ *   3. redirects only the game's effect loader to that merged file.
+ * Original MAN.LIB / EFFECT.LIB files are never written.  The manifest is:
+ *
+ *   version 1
+ *   effect <id> hit=<n> [name=<token>] [sound=<relative.wav>]
+ *   frame <id> <index> <width> <height> <anchorX> <anchorY> <relative.idx>
+ *
+ * New effects must be contiguous, starting at original table-B count + 1.
+ * Frame files contain width*height 8bpp palette indices (0 = transparent).
+ * ========================================================================== */
+
+#define SH_EXT_EFFECT_DIR       L"effects-ext"
+#define SH_EXT_EFFECT_PACK      L"pack.txt"
+#define SH_EXT_EFFECT_RUNTIME   L"effect-ext.runtime.lib"
+#define SH_EXT_EFFECT_TEMP      L"effect-ext.runtime.tmp"
+#define SH_EXT_MAX_EFFECTS      64u
+#define SH_EXT_MAX_FRAMES_PER_EFFECT 512u
+#define SH_EXT_MAX_FRAMES_TOTAL 4096u
+#define SH_EXT_MAX_DIM          512u
+#define SH_EXT_MAX_REL_PATH     240u
+#define SH_EXT_MAX_LOADER_PATH  520u
+#define SH_EXT_MAX_FILE_BYTES   (128u * 1024u * 1024u)
+#define SH_EXT_MAX_PAYLOAD      (64u * 1024u * 1024u)
+
+#define SH_EXT_EFFECT_PATH_PUSH_RVA 0x0001272Du /* PUSH "data\effect.lib" */
+#define SH_EXT_SOUND_CALL_RVA       0x000038F3u /* CALL FUN_00423870 in FUN_00403880 */
+#define SH_EXT_SOUND_NAMED_RVA      0x00023870u
+#define SH_EXT_SOUND_PLAY_RVA       0x000237E0u
+#define SH_EXT_SOUND_ENABLED_RVA    0x00047CA9u
+#define SH_EXT_SOUND_MANAGER_RVA    0x00048C4Cu
+
+typedef struct {
+    unsigned short width;
+    unsigned short height;
+    short anchor_x;
+    short anchor_y;
+    char file[SH_EXT_MAX_REL_PATH];
+} SH_EXT_FRAME;
+
+typedef struct {
+    unsigned id;
+    int hit;
+    char name[96];
+    char sound_rel[SH_EXT_MAX_REL_PATH];
+    char sound_full[SH_EXT_MAX_LOADER_PATH];
+    unsigned frame_count;
+    unsigned frame_cap;
+    SH_EXT_FRAME *frames;
+} SH_EXT_EFFECT;
+
+typedef struct {
+    unsigned char *data;
+    size_t size;
+    unsigned count;
+    unsigned nb;
+    unsigned na;
+    unsigned tbl_a;
+    unsigned tbl_b;
+    unsigned entry_off;
+} SH_EXT_SOURCE;
+
+static SH_EXT_EFFECT g_ext_effects[SH_EXT_MAX_EFFECTS];
+static unsigned g_ext_effect_count;
+static unsigned g_ext_effect_frame_count;
+static unsigned g_ext_effect_base_nb;
+static int g_ext_effect_active;
+static int g_ext_effect_loaded;
+static char g_ext_effect_loader_path[SH_EXT_MAX_LOADER_PATH];
+
+typedef short (__cdecl *PFN_EFFECT_SOUND_NAMED)(char *name, int flag);
+typedef short (__attribute__((thiscall)) *PFN_EFFECT_SOUND_PLAY)(void *manager,
+                                                                 const char *path,
+                                                                 int flag);
+
+static void effect_ext_release(void)
+{
+    unsigned i;
+    for (i = 0; i < g_ext_effect_count; ++i) {
+        if (g_ext_effects[i].frames) {
+            free(g_ext_effects[i].frames);
+            g_ext_effects[i].frames = NULL;
+        }
+    }
+    memset(g_ext_effects, 0, sizeof(g_ext_effects));
+    g_ext_effect_count = 0;
+    g_ext_effect_frame_count = 0;
+    g_ext_effect_active = 0;
+}
+
+static int effect_ext_copy_text(char *dst, size_t cap, const char *src)
+{
+    size_t n;
+    if (!dst || !src || cap == 0) return 0;
+    n = strlen(src);
+    if (n >= cap) return 0;
+    memcpy(dst, src, n + 1);
+    return 1;
+}
+
+static int effect_ext_safe_relative(const char *path)
+{
+    size_t n;
+    if (!path || !*path) return 0;
+    if (path[0] == '/' || path[0] == '\\' || strchr(path, ':')) return 0;
+    if (strstr(path, "..")) return 0;
+    n = strlen(path);
+    return n > 0 && n < SH_EXT_MAX_REL_PATH;
+}
+
+static int effect_ext_join_w(const wchar_t *suffix, wchar_t *out, size_t cap)
+{
+    size_t a = wcslen(g_bin_dir), b = wcslen(suffix);
+    if (!g_bin_dir[0] || a + 1 + b + 1 > cap) return 0;
+    lstrcpyW(out, g_bin_dir);
+    lstrcatW(out, L"\\");
+    lstrcatW(out, suffix);
+    return 1;
+}
+
+static int effect_ext_pack_file_path(const char *rel, wchar_t *out, size_t cap)
+{
+    wchar_t rel_w[SH_EXT_MAX_REL_PATH + 2];
+    int n;
+    size_t a;
+
+    if (!effect_ext_safe_relative(rel)) return 0;
+    n = MultiByteToWideChar(CP_UTF8, 0, rel, -1, rel_w,
+                            (int)(sizeof(rel_w) / sizeof(rel_w[0])));
+    if (n <= 0) return 0;
+    a = wcslen(g_bin_dir);
+    if (a + 13 + 1 + wcslen(rel_w) + 1 > cap) return 0;
+    lstrcpyW(out, g_bin_dir);
+    lstrcatW(out, L"\\" SH_EXT_EFFECT_DIR L"\\");
+    lstrcatW(out, rel_w);
+    return 1;
+}
+
+static int effect_ext_wide_to_ansi(const wchar_t *src, char *out, size_t cap)
+{
+    int n;
+    if (!src || !out || cap == 0) return 0;
+    n = WideCharToMultiByte(CP_ACP, 0, src, -1, out, (int)cap, NULL, NULL);
+    if (n <= 0) return 0;
+    out[cap - 1] = 0;
+    return 1;
+}
+
+static int effect_ext_read_file(const wchar_t *path, unsigned char **out,
+                                size_t *out_len)
+{
+    FILE *f;
+    long n;
+    unsigned char *buf;
+
+    if (!out || !out_len) return 0;
+    *out = NULL;
+    *out_len = 0;
+    f = _wfopen(path, L"rb");
+    if (!f) return 0;
+    if (fseek(f, 0, SEEK_END) != 0) {
+        fclose(f);
+        return 0;
+    }
+    n = ftell(f);
+    if (n <= 0 || (unsigned long)n > SH_EXT_MAX_FILE_BYTES) {
+        fclose(f);
+        return 0;
+    }
+    if (fseek(f, 0, SEEK_SET) != 0) {
+        fclose(f);
+        return 0;
+    }
+    buf = (unsigned char *)malloc((size_t)n);
+    if (!buf) {
+        fclose(f);
+        return 0;
+    }
+    if (fread(buf, 1, (size_t)n, f) != (size_t)n) {
+        free(buf);
+        fclose(f);
+        return 0;
+    }
+    fclose(f);
+    *out = buf;
+    *out_len = (size_t)n;
+    return 1;
+}
+
+static int effect_ext_buf_append(unsigned char **buf, size_t *len,
+                                 size_t *cap, const unsigned char *src,
+                                 size_t n)
+{
+    size_t need;
+    size_t new_cap;
+    unsigned char *p;
+
+    if (n == 0) return 1;
+    if (*len + n > SH_EXT_MAX_PAYLOAD) return 0;
+    need = *len + n;
+    if (need > *cap) {
+        new_cap = *cap ? *cap : 8192u;
+        while (new_cap < need) {
+            if (new_cap > SH_EXT_MAX_PAYLOAD / 2u) {
+                new_cap = SH_EXT_MAX_PAYLOAD;
+                break;
+            }
+            new_cap *= 2u;
+        }
+        if (new_cap < need || new_cap > SH_EXT_MAX_PAYLOAD) return 0;
+        p = (unsigned char *)realloc(*buf, new_cap);
+        if (!p) return 0;
+        *buf = p;
+        *cap = new_cap;
+    }
+    memcpy(*buf + *len, src, n);
+    *len += n;
+    return 1;
+}
+
+static int effect_ext_rle_a(const unsigned char *src, int width, int height,
+                            unsigned char **out, size_t *out_len)
+{
+    size_t cap = (size_t)width * (size_t)height * 2u + 16u;
+    unsigned char *dst;
+    size_t p = 0;
+    int x, y;
+
+    dst = (unsigned char *)malloc(cap);
+    if (!dst) return 0;
+    for (y = 0; y < height; ++y) {
+        x = 0;
+        while (x < width) {
+            unsigned char v = src[(size_t)y * (size_t)width + (size_t)x];
+            int run = 1;
+            while (x + run < width && run < 63 &&
+                   src[(size_t)y * (size_t)width + (size_t)x + (size_t)run] == v)
+                ++run;
+            if (run == 1 && v < 0xC0u) {
+                dst[p++] = v;
+            } else {
+                dst[p++] = (unsigned char)(0xC0u | (unsigned)run);
+                dst[p++] = v;
+            }
+            x += run;
+        }
+    }
+    *out = dst;
+    *out_len = p;
+    return 1;
+}
+
+static SH_EXT_EFFECT *effect_ext_find(unsigned id)
+{
+    unsigned i;
+    for (i = 0; i < g_ext_effect_count; ++i) {
+        if (g_ext_effects[i].id == id) return &g_ext_effects[i];
+    }
+    return NULL;
+}
+
+static int effect_ext_lookup_hit(unsigned id, int *hit)
+{
+    SH_EXT_EFFECT *e = effect_ext_find(id);
+    if (!e || !hit) return 0;
+    *hit = e->hit;
+    return 1;
+}
+
+static int effect_ext_parse_pack(const wchar_t *pack_path, unsigned base_nb,
+                                 unsigned *error_count)
+{
+    FILE *f;
+    char line[512];
+    int first = 1;
+
+    if (error_count) *error_count = 0;
+    f = _wfopen(pack_path, L"rb");
+    if (!f) return 0;
+    while (fgets(line, sizeof(line), f)) {
+        char *p = line;
+        char *cmd;
+        char *tok;
+        char key[96];
+        char value[SH_EXT_MAX_REL_PATH];
+
+        if (first) {
+            if ((unsigned char)p[0] == 0xEF && (unsigned char)p[1] == 0xBB &&
+                (unsigned char)p[2] == 0xBF) p += 3;
+            first = 0;
+        }
+        while (*p == ' ' || *p == '\t') ++p;
+        if (*p == 0 || *p == '\r' || *p == '\n' || *p == '#' || *p == ';')
+            continue;
+        cmd = strtok(p, " \t\r\n");
+        if (!cmd) continue;
+
+        if (_stricmp(cmd, "version") == 0) {
+            long version;
+            tok = strtok(NULL, " \t\r\n");
+            if (!tok || !skill_parse_long(tok, &version) || version != 1) {
+                if (error_count) ++*error_count;
+            }
+        } else if (_stricmp(cmd, "effect") == 0) {
+            long id, num;
+            SH_EXT_EFFECT *e;
+            unsigned expected;
+
+            if (g_ext_effect_count >= SH_EXT_MAX_EFFECTS) {
+                if (error_count) ++*error_count;
+                continue;
+            }
+            tok = strtok(NULL, " \t\r\n");
+            if (!tok || !skill_parse_long(tok, &id)) {
+                if (error_count) ++*error_count;
+                continue;
+            }
+            expected = base_nb + 1u + g_ext_effect_count;
+            if (id < 1 || id > 255 || (unsigned)id != expected) {
+                if (error_count) ++*error_count;
+                continue;
+            }
+            e = &g_ext_effects[g_ext_effect_count];
+            memset(e, 0, sizeof(*e));
+            e->id = (unsigned)id;
+            e->hit = 1;
+            while ((tok = strtok(NULL, " \t\r\n")) != NULL) {
+                if (tok[0] == '#' || tok[0] == ';') break;
+                if (!parse_flow_kv(tok, key, sizeof(key), value, sizeof(value))) {
+                    if (error_count) ++*error_count;
+                    continue;
+                }
+                if (_stricmp(key, "hit") == 0) {
+                    if (!skill_parse_long(value, &num) ||
+                        num < -32768 || num > 32767) {
+                        if (error_count) ++*error_count;
+                    } else {
+                        e->hit = (int)num;
+                    }
+                } else if (_stricmp(key, "name") == 0) {
+                    if (!effect_ext_copy_text(e->name, sizeof(e->name), value)) {
+                        if (error_count) ++*error_count;
+                    }
+                } else if (_stricmp(key, "sound") == 0) {
+                    if (!effect_ext_safe_relative(value)) {
+                        if (error_count) ++*error_count;
+                    } else if (!effect_ext_copy_text(e->sound_rel,
+                                                     sizeof(e->sound_rel), value)) {
+                        if (error_count) ++*error_count;
+                    }
+                } else {
+                    if (error_count) ++*error_count;
+                }
+            }
+            ++g_ext_effect_count;
+        } else if (_stricmp(cmd, "frame") == 0) {
+            long id, index, w, h, ax, ay;
+            SH_EXT_EFFECT *e;
+            SH_EXT_FRAME *fr;
+            unsigned new_cap;
+
+            tok = strtok(NULL, " \t\r\n");
+            if (!tok || !skill_parse_long(tok, &id)) {
+                if (error_count) ++*error_count;
+                continue;
+            }
+            tok = strtok(NULL, " \t\r\n");
+            if (!tok || !skill_parse_long(tok, &index)) {
+                if (error_count) ++*error_count;
+                continue;
+            }
+            tok = strtok(NULL, " \t\r\n");
+            if (!tok || !skill_parse_long(tok, &w)) {
+                if (error_count) ++*error_count;
+                continue;
+            }
+            tok = strtok(NULL, " \t\r\n");
+            if (!tok || !skill_parse_long(tok, &h)) {
+                if (error_count) ++*error_count;
+                continue;
+            }
+            tok = strtok(NULL, " \t\r\n");
+            if (!tok || !skill_parse_long(tok, &ax)) {
+                if (error_count) ++*error_count;
+                continue;
+            }
+            tok = strtok(NULL, " \t\r\n");
+            if (!tok || !skill_parse_long(tok, &ay)) {
+                if (error_count) ++*error_count;
+                continue;
+            }
+            e = effect_ext_find((unsigned)id);
+            if (!e || index < 0 || (unsigned)index != e->frame_count) {
+                if (error_count) ++*error_count;
+                tok = strtok(NULL, " \t\r\n");
+                continue;
+            }
+            if (w < 1 || w > SH_EXT_MAX_DIM || h < 1 || h > SH_EXT_MAX_DIM ||
+                ax < -32768 || ax > 32767 || ay < -32768 || ay > 32767 ||
+                e->frame_count >= SH_EXT_MAX_FRAMES_PER_EFFECT ||
+                g_ext_effect_frame_count >= SH_EXT_MAX_FRAMES_TOTAL) {
+                if (error_count) ++*error_count;
+                tok = strtok(NULL, " \t\r\n");
+                continue;
+            }
+            tok = strtok(NULL, " \t\r\n");
+            if (!tok || !effect_ext_safe_relative(tok)) {
+                if (error_count) ++*error_count;
+                continue;
+            }
+            if (e->frame_count == e->frame_cap) {
+                new_cap = e->frame_cap ? e->frame_cap * 2u : 8u;
+                if (new_cap > SH_EXT_MAX_FRAMES_PER_EFFECT)
+                    new_cap = SH_EXT_MAX_FRAMES_PER_EFFECT;
+                fr = (SH_EXT_FRAME *)realloc(e->frames,
+                                             (size_t)new_cap * sizeof(*fr));
+                if (!fr) {
+                    if (error_count) ++*error_count;
+                    continue;
+                }
+                e->frames = fr;
+                e->frame_cap = new_cap;
+            }
+            fr = &e->frames[e->frame_count];
+            memset(fr, 0, sizeof(*fr));
+            fr->width = (unsigned short)w;
+            fr->height = (unsigned short)h;
+            fr->anchor_x = (short)ax;
+            fr->anchor_y = (short)ay;
+            if (!effect_ext_copy_text(fr->file, sizeof(fr->file), tok)) {
+                if (error_count) ++*error_count;
+                continue;
+            }
+            ++e->frame_count;
+            ++g_ext_effect_frame_count;
+        } else {
+            if (error_count) ++*error_count;
+        }
+    }
+    fclose(f);
+
+    if (g_ext_effect_count == 0) {
+        if (error_count) ++*error_count;
+        return 0;
+    }
+    {
+        unsigned i;
+        for (i = 0; i < g_ext_effect_count; ++i) {
+            if (g_ext_effects[i].frame_count == 0) {
+                if (error_count) ++*error_count;
+            }
+        }
+    }
+    return error_count ? (*error_count == 0) : 1;
+}
+
+static int effect_ext_resolve_sounds(unsigned *sound_count)
+{
+    unsigned i;
+    unsigned count = 0;
+
+    if (sound_count) *sound_count = 0;
+    for (i = 0; i < g_ext_effect_count; ++i) {
+        wchar_t full[SH_EXT_MAX_LOADER_PATH];
+        if (!g_ext_effects[i].sound_rel[0]) continue;
+        if (!effect_ext_pack_file_path(g_ext_effects[i].sound_rel, full,
+                                       sizeof(full) / sizeof(full[0])))
+            return 0;
+        if (GetFileAttributesW(full) == INVALID_FILE_ATTRIBUTES) return 0;
+        if (!effect_ext_wide_to_ansi(full, g_ext_effects[i].sound_full,
+                                     sizeof(g_ext_effects[i].sound_full)))
+            return 0;
+        if (strlen(g_ext_effects[i].sound_full) > 255u) return 0;
+        ++count;
+    }
+    if (sound_count) *sound_count = count;
+    return 1;
+}
+
+static int effect_ext_write_block(FILE *f, const void *p, size_t n)
+{
+    if (n == 0) return 1;
+    return fwrite(p, 1, n, f) == n;
+}
+
+static int effect_ext_build_merged(const SH_EXT_SOURCE *src,
+                                   const wchar_t *out_path)
+{
+    unsigned char *payload = NULL;
+    size_t payload_len = 0, payload_cap = 0;
+    unsigned char *entries = NULL;
+    size_t entries_len = 0;
+    unsigned char *table_b = NULL;
+    size_t table_b_len = 0;
+    unsigned total_frames = g_ext_effect_frame_count;
+    unsigned new_count = src->count + total_frames;
+    unsigned new_nb = src->nb + g_ext_effect_count;
+    unsigned long long new_tbl_a;
+    unsigned long long total_size;
+    unsigned long long offset;
+    unsigned i, frame_ordinal = 0;
+    FILE *f = NULL;
+    int ok = 0;
+
+    if (total_frames == 0 || new_count > 65535u || new_nb > 65535u) return 0;
+    entries = (unsigned char *)calloc((size_t)total_frames * 19u, 1);
+    table_b = (unsigned char *)calloc((size_t)g_ext_effect_count * 8u, 1);
+    if (!entries || !table_b) goto done;
+    entries_len = (size_t)total_frames * 19u;
+    table_b_len = (size_t)g_ext_effect_count * 8u;
+    new_tbl_a = (unsigned long long)src->tbl_a + (unsigned long long)payload_len;
+
+    for (i = 0; i < g_ext_effect_count; ++i) {
+        SH_EXT_EFFECT *e = &g_ext_effects[i];
+        unsigned j;
+        unsigned first = src->count + frame_ordinal;
+
+        if (e->frame_count == 0) goto done;
+        if ((unsigned long long)first + e->frame_count > 65535u) goto done;
+        write_u16(table_b, i * 8u + 0u, first);
+        write_u16(table_b, i * 8u + 2u, first + e->frame_count - 1u);
+        write_u16(table_b, i * 8u + 4u, e->frame_count);
+        write_u16(table_b, i * 8u + 6u, 4u);
+        for (j = 0; j < e->frame_count; ++j) {
+            SH_EXT_FRAME *fr = &e->frames[j];
+            wchar_t frame_path[SH_EXT_MAX_LOADER_PATH];
+            unsigned char *raw = NULL, *encoded = NULL;
+            size_t raw_len = 0, encoded_len = 0;
+            unsigned char *ent;
+            unsigned long long ent_off;
+
+            if (!effect_ext_pack_file_path(fr->file, frame_path,
+                                           sizeof(frame_path) / sizeof(frame_path[0])))
+                goto done;
+            if (!effect_ext_read_file(frame_path, &raw, &raw_len)) goto done;
+            if (raw_len != (size_t)fr->width * (size_t)fr->height) {
+                free(raw);
+                goto done;
+            }
+            if (!effect_ext_rle_a(raw, (int)fr->width, (int)fr->height,
+                                  &encoded, &encoded_len)) {
+                free(raw);
+                goto done;
+            }
+            ent_off = (unsigned long long)src->tbl_a +
+                      (unsigned long long)payload_len;
+            if (ent_off > 0xFFFFFFFFu || !effect_ext_buf_append(
+                    &payload, &payload_len, &payload_cap, encoded, encoded_len)) {
+                free(raw);
+                free(encoded);
+                goto done;
+            }
+            free(raw);
+            free(encoded);
+            ent = entries + ((size_t)frame_ordinal * 19u);
+            write_u32(ent, 0, (unsigned)ent_off);
+            write_u16(ent, 4, fr->width);
+            write_u16(ent, 6, fr->width);
+            write_u16(ent, 8, fr->height);
+            write_u16(ent, 10, (unsigned short)fr->anchor_x);
+            write_u16(ent, 12, (unsigned short)fr->anchor_y);
+            ent[14] = 1;
+            write_u32(ent, 15, (unsigned)encoded_len);
+            ++frame_ordinal;
+        }
+    }
+    if (frame_ordinal != total_frames) goto done;
+
+    offset = (unsigned long long)src->tbl_a + (unsigned long long)payload_len;
+    if (offset > 0xFFFFFFFFu) goto done;
+    new_tbl_a = offset;
+    total_size = (unsigned long long)src->tbl_a -
+                 (unsigned long long)15u;
+    total_size += (unsigned long long)payload_len;
+    total_size += (unsigned long long)src->na * 8u;
+    total_size += (unsigned long long)new_nb * 8u;
+    total_size += (unsigned long long)new_count * 19u;
+    total_size += 15u;
+    if (total_size > 0x7FFFFFFFu) goto done;
+
+    f = _wfopen(out_path, L"wb");
+    if (!f) goto done;
+    {
+        unsigned char header[15];
+        memcpy(header, src->data, 15);
+        write_u16(header, 5, new_count);
+        write_u16(header, 7, new_nb);
+        write_u16(header, 9, src->na);
+        write_u32(header, 11, (unsigned)new_tbl_a);
+        if (!effect_ext_write_block(f, header, sizeof(header))) goto write_fail;
+    }
+    if (!effect_ext_write_block(f, src->data + 15,
+                                (size_t)src->tbl_a - 15u)) goto write_fail;
+    if (!effect_ext_write_block(f, payload, payload_len)) goto write_fail;
+    if (src->na && !effect_ext_write_block(f, src->data + src->tbl_a,
+                                           (size_t)src->na * 8u)) goto write_fail;
+    if (!effect_ext_write_block(f, src->data + src->tbl_b,
+                                (size_t)src->nb * 8u)) goto write_fail;
+    if (!effect_ext_write_block(f, table_b, table_b_len)) goto write_fail;
+    if (!effect_ext_write_block(f, src->data + src->entry_off,
+                                (size_t)src->count * 19u)) goto write_fail;
+    if (!effect_ext_write_block(f, entries, entries_len)) goto write_fail;
+    if (fclose(f) != 0) { f = NULL; goto done; }
+    f = NULL;
+    ok = 1;
+    goto done;
+
+write_fail:
+    if (f) { fclose(f); f = NULL; }
+done:
+    if (!ok && f) fclose(f);
+    if (!ok) {
+        DeleteFileW(out_path);
+    }
+    free(payload);
+    free(entries);
+    free(table_b);
+    return ok;
+}
+
+static void effect_ext_log_failure(const char *where)
+{
+    char detail[160];
+    snprintf(detail, sizeof(detail),
+             "\"opened\":1,\"errors\":1,\"why\":\"%s\"",
+             where ? where : "unknown");
+    log_json_event("effect_ext", detail);
+    effect_ext_release();
+}
+
+static int effect_ext_patch_effect_path(HMODULE exe)
+{
+    unsigned char *site = (unsigned char *)exe + SH_EXT_EFFECT_PATH_PUSH_RVA;
+    unsigned int imm;
+    DWORD prot = 0, changed = 0;
+    uint32_t ptr;
+
+    if (site[0] != 0x68u) return 0;
+    memcpy(&imm, site + 1, sizeof(imm));
+    ptr = (uint32_t)(uintptr_t)g_ext_effect_loader_path;
+    if (imm != ptr) {
+        if (imm != 0x00445DCCu) return 0;
+        if (!VirtualProtect(site + 1, 4, PAGE_EXECUTE_READWRITE, &prot)) return 0;
+        memcpy(site + 1, &ptr, sizeof(ptr));
+        if (!VirtualProtect(site + 1, 4, prot, &changed)) return 0;
+        FlushInstructionCache(GetCurrentProcess(), site + 1, 4);
+    }
+    return 1;
+}
+
+static short __cdecl effect_ext_sound_hook(char *name, int flag)
+{
+    PFN_EFFECT_SOUND_NAMED original;
+    long id = 0;
+    char *end = NULL;
+    unsigned i;
+
+    if (g_ext_effect_active && g_exe_base && name && name[0]) {
+        id = strtol(name, &end, 10);
+        if (end != name && end && *end == 0) {
+            for (i = 0; i < g_ext_effect_count; ++i) {
+                SH_EXT_EFFECT *e = &g_ext_effects[i];
+                if (e->id != (unsigned)id || !e->sound_full[0]) continue;
+                {
+                    unsigned char enabled = *(unsigned char *)
+                        ((unsigned char *)g_exe_base + SH_EXT_SOUND_ENABLED_RVA);
+                    void *manager = (void *)(uintptr_t)read_u32(
+                        g_exe_base, SH_EXT_SOUND_MANAGER_RVA);
+                    if (!enabled || !manager) {
+                        char detail[96];
+                        snprintf(detail, sizeof(detail),
+                                 "\"effect\":%u,\"ok\":0,\"why\":\"sound-off\"", e->id);
+                        detail[sizeof(detail) - 1] = 0;
+                        log_json_event("effect_ext_sound", detail);
+                        return (short)-1;
+                    }
+                    {
+                        PFN_EFFECT_SOUND_PLAY play =
+                            (PFN_EFFECT_SOUND_PLAY)((unsigned char *)g_exe_base +
+                                                    SH_EXT_SOUND_PLAY_RVA);
+                        short voice = play(manager, e->sound_full, flag);
+                        char detail[112];
+                        snprintf(detail, sizeof(detail),
+                                 "\"effect\":%u,\"ok\":1,\"voice\":%d,\"flag\":%d",
+                                 e->id, (int)voice, flag);
+                        detail[sizeof(detail) - 1] = 0;
+                        log_json_event("effect_ext_sound", detail);
+                        return voice;
+                    }
+                }
+            }
+        }
+    }
+    original = (PFN_EFFECT_SOUND_NAMED)((unsigned char *)g_exe_base +
+                                        SH_EXT_SOUND_NAMED_RVA);
+    return original(name, flag);
+}
+
+static int effect_ext_patch_sound_call(HMODULE exe)
+{
+    unsigned char *site = (unsigned char *)exe + SH_EXT_SOUND_CALL_RVA;
+    int32_t rel;
+    intptr_t target, new_target, delta;
+    DWORD prot = 0, changed = 0;
+
+    if (site[0] != 0xE8u) return 0;
+    memcpy(&rel, site + 1, sizeof(rel));
+    target = (intptr_t)(site + 5) + (intptr_t)rel;
+    new_target = (intptr_t)effect_ext_sound_hook;
+    delta = new_target - (intptr_t)(site + 5);
+    if (delta < INT32_MIN || delta > INT32_MAX) return 0;
+    if (target != (intptr_t)((unsigned char *)exe + SH_EXT_SOUND_NAMED_RVA)) {
+        if (target != new_target) return 0;
+        return 1;
+    }
+    if (!VirtualProtect(site, 5, PAGE_EXECUTE_READWRITE, &prot)) return 0;
+    site[0] = 0xE8u;
+    rel = (int32_t)delta;
+    memcpy(site + 1, &rel, sizeof(rel));
+    if (!VirtualProtect(site, 5, prot, &changed)) return 0;
+    FlushInstructionCache(GetCurrentProcess(), site, 5);
+    return 1;
+}
+
+static void load_effect_extension(HMODULE exe)
+{
+    wchar_t pack_path[SH_EXT_MAX_LOADER_PATH];
+    wchar_t output_path[SH_EXT_MAX_LOADER_PATH];
+    wchar_t temp_path[SH_EXT_MAX_LOADER_PATH];
+    SH_EXT_SOURCE src;
+    unsigned errors = 0;
+    unsigned sound_count = 0;
+    int parsed = 0;
+    int patched = 0;
+    int sound_patched = 0;
+
+    if (!g_skills_enabled || !g_bin_dir[0] || g_ext_effect_loaded) return;
+    g_ext_effect_loaded = 1;
+    memset(&src, 0, sizeof(src));
+
+    if (!effect_ext_join_w(SH_EXT_EFFECT_DIR L"\\" SH_EXT_EFFECT_PACK,
+                           pack_path, sizeof(pack_path) / sizeof(pack_path[0])))
+        return;
+    if (GetFileAttributesW(pack_path) == INVALID_FILE_ATTRIBUTES)
+        return;
+    if (!effect_ext_read_file(L"data\\effect.lib", &src.data, &src.size)) {
+        effect_ext_log_failure("open_original");
+        return;
+    }
+    if (src.size < 15 || memcmp(src.data, "LIB\0", 4) != 0) {
+        effect_ext_log_failure("original_header");
+        goto cleanup;
+    }
+    src.count = read_u16(src.data, 5);
+    src.nb = read_u16(src.data, 7);
+    src.na = read_u16(src.data, 9);
+    src.tbl_a = read_u32(src.data, 11);
+    src.tbl_b = src.tbl_a + src.na * 8u;
+    src.entry_off = src.tbl_b + src.nb * 8u;
+    if (src.tbl_a < 15u || src.tbl_a > src.size ||
+        src.count == 0 || src.nb == 0 ||
+        (unsigned long long)src.entry_off + (unsigned long long)src.count * 19u !=
+        (unsigned long long)src.size) {
+        effect_ext_log_failure("original_layout");
+        goto cleanup;
+    }
+
+    g_ext_effect_base_nb = src.nb;
+    parsed = effect_ext_parse_pack(pack_path, src.nb, &errors);
+    if (!parsed || errors) {
+        effect_ext_log_failure("pack");
+        goto cleanup;
+    }
+    if (!effect_ext_resolve_sounds(&sound_count)) {
+        effect_ext_log_failure("sound");
+        goto cleanup;
+    }
+    if (!effect_ext_join_w(SH_EXT_EFFECT_RUNTIME, output_path,
+                           sizeof(output_path) / sizeof(output_path[0])) ||
+        !effect_ext_join_w(SH_EXT_EFFECT_TEMP, temp_path,
+                           sizeof(temp_path) / sizeof(temp_path[0]))) {
+        effect_ext_log_failure("output_path");
+        goto cleanup;
+    }
+    if (!effect_ext_build_merged(&src, temp_path)) {
+        effect_ext_log_failure("merge");
+        goto cleanup;
+    }
+    if (!MoveFileExW(temp_path, output_path,
+                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DeleteFileW(temp_path);
+        effect_ext_log_failure("replace");
+        goto cleanup;
+    }
+    if (!effect_ext_wide_to_ansi(output_path, g_ext_effect_loader_path,
+                                 sizeof(g_ext_effect_loader_path))) {
+        effect_ext_log_failure("ansi_path");
+        goto cleanup;
+    }
+    patched = effect_ext_patch_effect_path(exe);
+    if (!patched) {
+        effect_ext_log_failure("patch_path");
+        goto cleanup;
+    }
+    if (sound_count > 0) {
+        sound_patched = effect_ext_patch_sound_call(exe);
+    }
+    g_ext_effect_active = 1;
+    {
+        char detail[256];
+        snprintf(detail, sizeof(detail),
+                 "\"opened\":1,\"effects\":%u,\"frames\":%u,\"base_nb\":%u,"
+                 "\"merged\":1,\"patched\":1,\"sounds\":%u,\"sound_patch\":%d",
+                 g_ext_effect_count, g_ext_effect_frame_count, src.nb,
+                 sound_count, sound_patched);
+        log_json_event("effect_ext", detail);
+    }
+
+cleanup:
+    free(src.data);
+}
+
 static void *skill_lookup_original_record(void *unit)
 {
     PFN_SKILL_LOOKUP_BASE fn;
@@ -2515,8 +3344,21 @@ void effect_tick_override(void *obj)
                            (unsigned)frame * 2);
         } else {
             hit = 1;
+            if (g_ext_effect_active) {
+                int ext_hit = 1;
+                if (effect_ext_lookup_hit((unsigned)frame + 1u, &ext_hit))
+                    hit = ext_hit;
+            }
         }
         if (cur - first == hit) {
+            if (frame >= 60 && g_ext_effect_active) {
+                char detail[128];
+                snprintf(detail, sizeof(detail),
+                         "\"effect\":%d,\"hit\":%d,\"frame\":%d,\"cur\":%d",
+                         frame + 1, hit, cur - first, cur);
+                detail[sizeof(detail) - 1] = 0;
+                log_json_event("effect_ext_hit", detail);
+            }
             damage = (PFN_EFFECT_DAMAGE)((unsigned char *)g_exe_base +
                                          SH_EFFECT_DAMAGE_RVA);
             damage(obj);
@@ -4613,6 +5455,7 @@ __declspec(dllexport) int __cdecl ShuiHuHook_Init(void)
         log_install_failed(why);
         return -4;
     }
+    if (g_skills_enabled) load_effect_extension(exe);
 
     apply_level_overrides();
     g_initialized = 1;

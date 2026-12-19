@@ -26,7 +26,9 @@
 param(
     [int]$TimeoutSec = 150,
     [switch]$Shape,
-    [switch]$Resources
+    [switch]$Resources,
+    [switch]$EffectPack,
+    [int]$ExtensionEffectId = 61
 )
 
 $ErrorActionPreference = 'Stop'
@@ -137,16 +139,40 @@ try {
     if (-not (Test-Path -LiteralPath (Join-Path $bin 'shuihu-hook.dll'))) { throw '缺少 bin\shuihu-hook.dll，先运行 build\build-hook.bat' }
     if (-not (Test-Path -LiteralPath (Join-Path $bin 'ShuiHuDDraw.dll'))) { throw '缺少 bin\ShuiHuDDraw.dll，先运行 build\build-shim.bat' }
     if (-not (Test-Path -LiteralPath $ini)) { throw ('找不到 ' + $ini) }
-    $running = @(Get-Process -Name 'ShuiHu*' -ErrorAction SilentlyContinue)
+    $running = @(Get-Process -Name 'ShuiHu*' -ErrorAction SilentlyContinue |
+        Where-Object { $_.ProcessName -ne 'ShuiHuEdit' })
     for ($w = 0; $w -lt 25 -and $running.Count -gt 0; $w++) {
         Start-Sleep -Milliseconds 200
-        $running = @(Get-Process -Name 'ShuiHu*' -ErrorAction SilentlyContinue)
+        $running = @(Get-Process -Name 'ShuiHu*' -ErrorAction SilentlyContinue |
+            Where-Object { $_.ProcessName -ne 'ShuiHuEdit' })
     }
     if ($running.Count -gt 0) {
         throw ('已有 ShuiHu 进程在运行 pid=' + (($running | ForEach-Object Id) -join ',') + '；请先关闭')
     }
 
-    $useShape = ($Shape -or $Resources)
+    $useShape = ($Shape -or $Resources -or $EffectPack)
+    if ($EffectPack) {
+        $packFile = Join-Path $bin 'effects-ext\pack.txt'
+        if (-not (Test-Path -LiteralPath $packFile)) {
+            throw ('缺少扩展特效包: ' + $packFile)
+        }
+        $packText = [IO.File]::ReadAllText($packFile, [Text.Encoding]::UTF8)
+        if ($packText -notmatch ('(?m)^\s*effect\s+' + $ExtensionEffectId.ToString() + '\s+')) {
+            throw ('扩展特效包没有 effect ' + $ExtensionEffectId)
+        }
+        $extensionHit = 1
+        foreach ($line in ($packText -split "`r?`n")) {
+            if ($line -match ('^\s*effect\s+' + $ExtensionEffectId.ToString() + '\s+')) {
+                if ($line -match '\bhit=(-?\d+)\b') { $extensionHit = [int]$Matches[1] }
+                break
+            }
+        }
+        if (-not (Test-Path -LiteralPath $effectLib) -or -not (Test-Path -LiteralPath $manLib)) {
+            throw '缺少 out\game\Data\EFFECT.LIB 或 MAN.LIB'
+        }
+        $effectHash = (Get-FileHash -LiteralPath $effectLib -Algorithm SHA256).Hash
+        $manHash = (Get-FileHash -LiteralPath $manLib -Algorithm SHA256).Hash
+    }
     if ($Resources) {
         if (-not (Test-Path -LiteralPath $packer)) { throw ('缺少资源打包工具: ' + $packer) }
         if (-not (Test-Path -LiteralPath $effectLib) -or -not (Test-Path -LiteralPath $manLib)) {
@@ -208,6 +234,10 @@ try {
         $expectedAction = $newActionIndex
         $fx0 = $newEffectId
         $mult1 = 0
+    } elseif ($EffectPack) {
+        $expectedAction = 2
+        $fx0 = $ExtensionEffectId
+        $mult1 = 0
     }
     $skillText = "# I-04: class=1 skill=1, action=$expectedAction width=2, two timing fx`r`n" +
         "skill 1 1 action=$expectedAction width=2`r`n" +
@@ -264,6 +294,17 @@ try {
         [int]$skillFileEvents[0].shapes -ne $expectShapes) {
         throw ('skill_file 事件不符: ' + ($skillFileEvents | ConvertTo-Json -Compress))
     }
+    if ($EffectPack) {
+        $extEvents = @(Get-LogicEvents | Where-Object { $_.event -eq 'effect_ext' })
+        if ($extEvents.Count -ne 1 -or [int]$extEvents[0].opened -ne 1 -or
+            [int]$extEvents[0].effects -lt 1 -or [int]$extEvents[0].frames -lt 1 -or
+            [int]$extEvents[0].merged -ne 1 -or [int]$extEvents[0].patched -ne 1) {
+            throw ('effect_ext 事件不符: ' + ($extEvents | ConvertTo-Json -Compress))
+        }
+        if ([int]$extEvents[0].sounds -gt 0 -and [int]$extEvents[0].sound_patch -ne 1) {
+            throw ('effect_ext 音效 hook 未安装: ' + ($extEvents[0] | ConvertTo-Json -Compress))
+        }
+    }
     Write-Host '[PASS] hook_installed.i04=skill-override+effect-tick，技能文件解析 defs=1/errors=0'
 
     # 新游戏 → 建角 → 第一关对话；与 logic-e2e.ps1 相同的导航。
@@ -304,6 +345,13 @@ try {
     [void](Wait-CommandResult -Command 'state' -AfterSeq $before -WaitSec $TimeoutSec)
     $all = @(Get-LogicEvents)
     $new = @($all | Where-Object { [int]$_.seq -gt $before })
+
+    if ($EffectPack) {
+        if ((Get-FileHash -LiteralPath $effectLib -Algorithm SHA256).Hash -ne $effectHash -or
+            (Get-FileHash -LiteralPath $manLib -Algorithm SHA256).Hash -ne $manHash) {
+            throw '扩展特效测试期间原版 EFFECT.LIB/MAN.LIB 被改写'
+        }
+    }
 
     if (-not ($new | Where-Object { $_.event -eq 'command_result' -and $_.cmd -eq 'skill' -and [int]$_.ok -eq 1 })) {
         throw 'skill 命令未成功'
@@ -361,6 +409,17 @@ try {
             throw ('形状未同时命中中心与东侧敌人: ' + (($new | Where-Object { $_.event -eq 'hp_apply' }) | ConvertTo-Json -Compress))
         }
     }
+    if ($EffectPack) {
+        $soundEvents = @($new | Where-Object { $_.event -eq 'effect_ext_sound' -and [int]$_.effect -eq $ExtensionEffectId })
+        if ($soundEvents.Count -lt 1 -or -not ($soundEvents | Where-Object { [int]$_.ok -eq 1 })) {
+            throw ('扩展特效音效未成功播放: ' + ($soundEvents | ConvertTo-Json -Compress))
+        }
+        $hitEvents = @($new | Where-Object { $_.event -eq 'effect_ext_hit' -and [int]$_.effect -eq $ExtensionEffectId })
+        if (-not ($hitEvents | Where-Object { [int]$_.hit -eq $extensionHit })) {
+            throw ('扩展特效命中时序未使用 pack 的 hit=' + $extensionHit + ': ' +
+                ($hitEvents | ConvertTo-Json -Compress))
+        }
+    }
     Write-Host ('[PASS] skill_override：class=1 skill=1，走段 0→1→2，effect ' + $fx0 + '/4/39，action=' + $expectedAction + '，width=2')
     if ($useShape) {
         if ($mult1 -ne 0) {
@@ -376,6 +435,8 @@ try {
     if ($Resources) {
         Write-Host ('[PASS] 新资源：MAN 动作组 action=' + $newActionIndex + ' 与新 EFFECT id=' + $newEffectId + ' 实际驱动施放并造成伤害')
         Write-Host '[PASS] I-04 新资源（MAN/EFFECT 追加）测试通过'
+    } elseif ($EffectPack) {
+        Write-Host ('[PASS] 扩展特效包：effect=' + $ExtensionEffectId + ' 来自 bin\effects-ext 运行时合并，原版 EFFECT.LIB/MAN.LIB 哈希未变')
     } elseif ($useShape) {
         Write-Host '[PASS] I-04 自定义形状原型测试通过'
     } else {
