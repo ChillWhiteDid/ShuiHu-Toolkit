@@ -335,6 +335,17 @@ namespace ShuiHuEdit.App.ViewModels.Human
             }
         }
 
+        /// <summary>能否打开拓展特效包管理（不要求当前有技能选中）。</summary>
+        public bool CanManageEffectPack
+        {
+            get
+            {
+                return _workspace != null &&
+                       _workspace.HasLogicDirectory &&
+                       _workspace.HasEffectLibrary && _workspace.Inventory != null;
+            }
+        }
+
         private SkillOverlayDefinition EnsureDefinition()
         {
             if (!CanEdit) return null;
@@ -612,6 +623,7 @@ namespace ShuiHuEdit.App.ViewModels.Human
             RefreshChoices();
             RefreshRows();
             RefreshState();
+            RaiseStateChanged();
         }
 
         /// <summary>刷新逐段行显示、按钮可用性和状态文本。</summary>
@@ -623,6 +635,7 @@ namespace ShuiHuEdit.App.ViewModels.Human
             RaisePropertyChanged("CanPreview");
             RaisePropertyChanged("CanCreateActionGroup");
             RaisePropertyChanged("CanImportEffect");
+            RaisePropertyChanged("CanManageEffectPack");
             RaisePropertyChanged("DefinitionCountText");
             RaisePropertyChanged("ShapeCountText");
             RaisePropertyChanged("ShapeOutsideText");

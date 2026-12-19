@@ -15,9 +15,9 @@
 - [`doc/shim/BGM与F11验收证据.md`](doc/shim/BGM与F11验收证据.md)——BGM / F11 的完整取证记录
 - [`doc/shim/逻辑层调试接口.md`](doc/shim/逻辑层调试接口.md)——逻辑层开关、测试命令与 JSONL 日志（I-01 / I-02；含指令环 7 按钮、F11、店铺/系统菜单别名、I-03 流程表/条件规则/关卡表/扩表/分支映射/读档入口，I-04 技能/形状/资源事件）
 - [`doc/shim/逻辑层关卡包格式.md`](doc/shim/逻辑层关卡包格式.md)——I-03 自定义关卡包（JSON manifest → 关卡文件/流程表/分支表）格式与转换器
-- [`doc/shim/逻辑层技能覆盖格式.md`](doc/shim/逻辑层技能覆盖格式.md)——I-04 技能记录覆盖、任意形状与逐段特效（`logic-skills.txt` 字段、事件与边界）
+- [`doc/shim/逻辑层技能覆盖格式.md`](doc/shim/逻辑层技能覆盖格式.md)——I-04 技能记录覆盖、阶段 1/2 特效、任意形状与逐段特效（`logic-skills.txt` 字段、事件与边界）
 - [`doc/shim/逻辑层资源格式.md`](doc/shim/逻辑层资源格式.md)——MAN 动作组追加、LIB 布局、旧 EFFECT 追加工具与边界
-- [`doc/shim/扩展特效包格式.md`](doc/shim/扩展特效包格式.md)——A 方案拓展特效独立包：`bin\effects-ext` 清单、编辑器导入、命中/音效与运行时合并
+- [`doc/shim/扩展特效包格式.md`](doc/shim/扩展特效包格式.md)——A 方案拓展特效独立包：`bin\effects-ext` 清单、编辑器导入/包管理、命中/音效与运行时合并
 - [`doc/shim/发布流程.md`](doc/shim/发布流程.md)——打 tag / 打包 / 发 Release 的操作手册（附录含**发版记录**表）
 - [`doc/editor/使用说明.md`](doc/editor/使用说明.md)——**数据编辑器**面向使用者：页面与 PAB 脚本编辑怎么用、备份与恢复、注意事项
 - [`doc/editor/开发说明.md`](doc/editor/开发说明.md)——编辑器实现约定：目录、构建、自检、CLI 表面、页面契约
@@ -207,7 +207,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\start-editor.ps1
 ```
 
 - **第一次用**：在工具条选「游戏目录」（含 `Data` / `Map` / `Save` 的那个文件夹）→ 自动识别存档 / 道具表 / 地图。
-- **四个数据页面 + 设置/关于**：存档（角色属性/装备槽/金钱/关卡/隐藏技）、道具（`GOODS.DAB` 200 件）、人物编辑（`HUMAN.HUM` 72 职业基础值/成长率 + 技能树（「基础修改 / 拓展修改」两页签：基础页使用原版资源选择器；拓展页可读写 `logic-skills.txt`、追加 MAN 动作组/测试 EFFECT、编辑逐段 fx 与命中形状）+ 技能释放预览（按有效值播放，可在基础/拓展页签内展开，默认保留左侧技能列表，高度可上下拖动，可手动隐藏列表并保留「放大窗口」））、关卡编辑（`MAP`+`ACT` 地图渲染与布阵，支持矩形多选批量操作）。关卡编辑页工具栏的「**PAB 脚本…**」还可编辑当前关卡同名 `.PAB`（文件头、主流/副流记录 payload、剧情预览；条件字节码只读，详见使用说明 §3.1）。
+- **四个数据页面 + 设置/关于**：存档（角色属性/装备槽/金钱/关卡/隐藏技）、道具（`GOODS.DAB` 200 件）、人物编辑（`HUMAN.HUM` 72 职业基础值/成长率 + 技能树（「基础修改 / 拓展修改」两页签：基础页使用原版资源选择器；拓展页可读写 `logic-skills.txt`、追加 MAN 动作组、导入/管理拓展特效包（含直接导入 PNG 序列）、编辑阶段 1/2 特效覆盖、逐段 fx 与命中形状）+ 技能释放预览（按有效值播放，含阶段 0→1→2 链近似预览，可在基础/拓展页签内展开，默认保留左侧技能列表，高度可上下拖动，可手动隐藏列表并保留「放大窗口」））、关卡编辑（`MAP`+`ACT` 地图渲染与布阵，支持矩形多选批量操作）。关卡编辑页工具栏的「**PAB 脚本…**」还可编辑当前关卡同名 `.PAB`（文件头、主流/副流记录 payload、剧情预览；条件字节码只读，详见使用说明 §3.1）。
 - **字段微调**：技能「类别」为 0–11 的带功能标签下拉框；字段区下方的说明条默认显示类别说明，鼠标悬停或聚焦字段时显示该字段说明（基础字段不再单独弹悬停提示，逐段表仍保留），`威力`/`暴击`/`附加状态%` 还有行内语义徽标（回复类技能威力为 0/负数时会告警）。段表方向 0–3 有文字注释，触发帧按当前动作块的四朝向最短帧数自动限制。可编辑数值文本输入框先点进（聚焦）后可用滚轮微调：普通 ±1、Shift ±10、Ctrl ±100，到该字段允许范围后停止。
 - **加载整条技能**：基础修改页「技能号」右侧唯一的「加载整条技能…」按钮打开来源选择器，列出全部职业的具体技能记录（原版 302 条；每行显示职业、技能序号、Lv、名称、SID、类别、威力）。可按职业筛选，或搜索技能名 / SID / 职业名（多个词用空格分隔）；选中后右侧预览整条 58 B，点「导入（覆盖目标）」才覆盖当前技能。技能号输入已置灰只读，不能再单独修改，只能随整条技能一起更换；底栏原有的「整条导入…」重复入口已移除。同一 SID 可能有多条不同数据，所以来源按「职业 + 技能下标」选择。
 - **写入流程**固定：干跑预览 → 确认 → 自动备份 → 写临时文件 → 替换 → 重读校验；存档备份在 `Save\backup_save\`，本体数据备份为同目录 `*.bak`。
@@ -233,12 +233,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\logic-levelpack-selfte
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\logic-skill-e2e.ps1             # I-04：class=1/skill=1 自定义动作/宽度与两段不同特效
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\logic-skill-e2e.ps1 -Shape      # I-04：追加 5 格自定义形状，命中两个不同敌格
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\logic-skill-e2e.ps1 -Resources  # I-04：追加 MAN 动作组 + EFFECT 新编号，跑通后恢复原 LIB
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\logic-skill-e2e.ps1 -EffectPack # I-04：使用 bin\effects-ext 拓展特效（需先导入包）
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\logic-skill-e2e.ps1 -EffectPack -StageFx     # I-04：阶段 1=拓展特效、阶段 2=39，均完成结算
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\logic-skill-e2e.ps1 -EffectPack -StageFxBoth # I-04：阶段 1/2 都用拓展特效
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\uninstall.ps1                        # 卸载（还原系统 ddraw）
 ```
 
 > 测试脚本默认用**真实右键跳过片头**（`tools\intro-skip.ps1`，~20s 到标题、输入正常）；加 `-FullIntro` 回到自然片头。
 > `tools\autoplay-test.ps1` **已知失效**（PostMessage 点击链路自 `mouse_inject=0` 起不生效，待重写）；第一关证据以 `out\shots\level1-loaded.png` 为准。
 > `tools\logic-e2e.ps1`、`tools\logic-ext-e2e.ps1`、`tools\logic-menu-e2e.ps1`、`tools\logic-flow-e2e.ps1` 与 `tools\logic-skill-e2e.ps1` 走逻辑层（`shim.ini logic=1`，临时改写并在结束时按原字节恢复），启动自己的游戏进程并在结束时关闭；`logic-skill-e2e.ps1 -Resources` 还会临时换入追加后的 MAN.LIB / EFFECT.LIB、结束时恢复并校验 SHA-256。
+> `logic-skill-e2e.ps1 -EffectPack` 使用已由编辑器导入到 `bin\effects-ext` 的拓展包，不改原版 `EFFECT.LIB`；`-StageFx` / `-StageFxBoth` 必须与 `-EffectPack` 同用。
 
 验收证据：`doc\shim\BGM与F11验收证据.md`（BGM / F11 的实测记录）与 `out\shots\`（15 张关键截图）。
 
@@ -260,7 +264,7 @@ ShuiHu-Toolkit\
 │  ├─ src\ShuiHuEdit.Core\         数据层（解析 / 校验 / 备份 / 写盘；无 UI 依赖）
 │  ├─ src\ShuiHuEdit.Cli\          命令行工具（排障 / 批量操作）
 │  ├─ src\ShuiHuEdit.App\          WPF 界面（存档 / 道具 / 人物编辑 / 关卡编辑 / 设置 / 关于 + PAB 脚本窗口）
-│  └─ tests\ShuiHuEdit.Tests\      数据层自检（1,400+ 断言）
+│  └─ tests\ShuiHuEdit.Tests\      数据层自检（2,000+ 断言）
 ├─ doc\                            文档
 │  ├─ shim\                        中间层文档
 │  │  ├─ 使用说明.md               面向使用者：安装 / 操作 / 配置 / 常见问题 / 卸载
@@ -311,7 +315,7 @@ ShuiHu-Toolkit\
 │  ├─ logic-ext-e2e.ps1            I-01/I-02 扩展端到端：胜利 / scene=4 / F11 / 城镇菜单
 │  ├─ logic-menu-e2e.ps1            I-01/I-02 全店铺/系统菜单与存读档列表端到端测试
 │  ├─ logic-flow-e2e.ps1            I-03 流程表/条件规则/空槽新关/127 槽扩表/分支映射/读档入口端到端（N01 / 插入关卡 / N-ADD01）
-│  ├─ logic-skill-e2e.ps1           I-04 技能覆盖（-Shape 自定义形状，-Resources 追加 MAN/EFFECT 并恢复）
+│  ├─ logic-skill-e2e.ps1           I-04 技能覆盖（-Shape 自定义形状，-Resources 追加 MAN/EFFECT 并恢复，-EffectPack/-StageFx/-StageFxBoth 拓展特效与阶段链）
 │  ├─ man-effect-pack.ps1           I-04 MAN 动作组 / EFFECT 新编号追加工具（默认输出新文件）
 │  ├─ logic-levelpack.ps1           I-03 自定义关卡包 JSON → 关卡文件 + 流程/分支映射
 │  ├─ logic-levelpack-selftest.ps1  关卡包转换器离线回归（字节复制/PAB头/冲突/DryRun）

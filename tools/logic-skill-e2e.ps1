@@ -14,6 +14,8 @@
   用新动作组 action、新特效 fx 和 5 格自定义形状执行施放，结束后恢复原 LIB 并校验哈希。
   加 -EffectPack -StageFx 时在技能行追加 fx2=<EffectPack 新特效号>、fx3=39，
   验证阶段 1 覆盖实际播放拓展特效，并验证阶段 2 接回 39 后完成最终结算。
+  加 -EffectPack -StageFxBoth 时 fx2=fx3=<EffectPack 新特效号>，验证阶段 1 与阶段 2
+  都实际播放拓展特效（阶段 2 仍需当前格有合法目标）并完成最终结算。
 
   前置：已构建 bin\ShuiHuDDraw.dll 与 bin\shuihu-hook.dll；当前没有 ShuiHu 进程。
   会临时改写 bin\shim.ini 的 logic/input/logic_skills，写 bin\logic-skills.txt，
@@ -24,6 +26,7 @@
     powershell -NoProfile -ExecutionPolicy Bypass -File tools\logic-skill-e2e.ps1 -Shape
     powershell -NoProfile -ExecutionPolicy Bypass -File tools\logic-skill-e2e.ps1 -Resources
     powershell -NoProfile -ExecutionPolicy Bypass -File tools/logic-skill-e2e.ps1 -EffectPack -StageFx
+    powershell -NoProfile -ExecutionPolicy Bypass -File tools/logic-skill-e2e.ps1 -EffectPack -StageFxBoth
 #>
 [CmdletBinding()]
 param(
@@ -32,6 +35,7 @@ param(
     [switch]$Resources,
     [switch]$EffectPack,
     [switch]$StageFx,
+    [switch]$StageFxBoth,
     [int]$ExtensionEffectId = 61
 )
 
@@ -157,7 +161,10 @@ try {
     if ($StageFx -and -not $EffectPack) {
         throw '-StageFx 需要同时指定 -EffectPack（阶段 1 使用拓展特效，请提供可用的拓展特效编号）'
     }
-    $useShape = ($Shape -or $Resources -or $EffectPack -or $StageFx)
+    if ($StageFxBoth -and -not $EffectPack) {
+        throw '-StageFxBoth 需要同时指定 -EffectPack（阶段 1/2 均使用拓展特效，请提供可用的拓展特效编号）'
+    }
+    $useShape = ($Shape -or $Resources -or $EffectPack -or $StageFx -or $StageFxBoth)
     if ($EffectPack) {
         $packFile = Join-Path $bin 'effects-ext\pack.txt'
         if (-not (Test-Path -LiteralPath $packFile)) {
@@ -247,7 +254,9 @@ try {
         $mult1 = 0
     }
     $stageText = ''
-    if ($StageFx) { $stageText = " fx2=$ExtensionEffectId fx3=39" }
+    $stage2Fx = 39
+    if ($StageFxBoth) { $stage2Fx = $ExtensionEffectId }
+    if ($StageFx -or $StageFxBoth) { $stageText = " fx2=$ExtensionEffectId fx3=$stage2Fx" }
     $skillText = "# I-04: class=1 skill=1, action=$expectedAction width=2, two timing fx`r`n" +
         "skill 1 1 action=$expectedAction width=2$stageText`r`n" +
         "seg 1 1 0 frame=5 mult=10 dir=0 fx=$fx0`r`n" +
@@ -346,7 +355,7 @@ try {
     $before = Get-MaxSeq
     $allWaitMs = 8000
     $settleWaitMs = 1000
-    if ($StageFx) { $allWaitMs = 15000; $settleWaitMs = 5000 }
+    if ($StageFx -or $StageFxBoth) { $allWaitMs = 15000; $settleWaitMs = 5000 }
     $lines = @('button dialog_close', 'wait 700',
                'select 0', 'wait 300',
                'move 0 6 9', 'waitidle 0 5000', 'unit 0',
@@ -393,14 +402,14 @@ try {
     if (-not $seg1New -or -not $seg2New) {
         throw ('施放后的段推进不完整: ' + (($new | Where-Object { $_.event -eq 'skill_override' }) | ConvertTo-Json -Compress))
     }
-    if ($StageFx) {
+    if ($StageFx -or $StageFxBoth) {
         $stageOverrides = @($new | Where-Object {
             $_.event -eq 'skill_override' -and [int]$_.class_id -eq 1 -and [int]$_.skill -eq 1
         })
         foreach ($want in $expected) {
             $stageHit = $stageOverrides | Where-Object {
                 [int]$_.segment -eq $want.Segment -and [int]$_.effect -eq $want.Effect -and
-                [int]$_.effect2 -eq $ExtensionEffectId -and [int]$_.effect3 -eq 39
+                [int]$_.effect2 -eq $ExtensionEffectId -and [int]$_.effect3 -eq $stage2Fx
             }
             if (-not $stageHit) {
                 throw ('阶段 1/2 覆盖未逐段生效（segment=' + $want.Segment + '）: ' +
@@ -446,13 +455,23 @@ try {
             throw ('扩展特效命中时序未使用 pack 的 hit=' + $extensionHit + ': ' +
                 ($hitEvents | ConvertTo-Json -Compress))
         }
-        if ($StageFx) {
+        if ($StageFx -or $StageFxBoth) {
             $stage1Hits = @($new | Where-Object {
                 $_.event -eq 'effect_ext_hit' -and [int]$_.effect -eq $ExtensionEffectId -and [int]$_.stage -eq 1
             })
             if ($stage1Hits.Count -lt 1) {
                 throw ('阶段 1 未实际播放拓展特效 ' + $ExtensionEffectId + ': ' +
                     (($new | Where-Object { $_.event -eq 'effect_ext_hit' }) | ConvertTo-Json -Compress))
+            }
+            if ($StageFxBoth) {
+                $stage2Hits = @($new | Where-Object {
+                    $_.event -eq 'effect_ext_hit' -and [int]$_.effect -eq $ExtensionEffectId -and
+                    [int]$_.stage -eq 2 -and [int]$_.hit -eq $extensionHit
+                })
+                if ($stage2Hits.Count -lt 1) {
+                    throw ('阶段 2 未实际播放拓展特效 ' + $ExtensionEffectId + '（需阶段 1 命中且当前格有合法目标）: ' +
+                        (($new | Where-Object { $_.event -eq 'effect_ext_hit' }) | ConvertTo-Json -Compress))
+                }
             }
             if (-not ($new | Where-Object {
                     $_.event -eq 'hp_apply' -and [int]$_.team -eq 2 -and [int]$_.damage -gt 0
@@ -480,6 +499,10 @@ try {
         Write-Host ('[PASS] 扩展特效包：effect=' + $ExtensionEffectId + ' 来自 bin\effects-ext 运行时合并，原版 EFFECT.LIB/MAN.LIB 哈希未变')
         if ($StageFx) {
             Write-Host ('[PASS] 阶段 1/2 覆盖：fx2=' + $ExtensionEffectId + '、fx3=39；阶段 1 实际播放拓展特效并完成阶段 2 最终结算')
+        }
+        if ($StageFxBoth) {
+            Write-Host ('[PASS] 阶段 1/2 均使用拓展特效：fx2=fx3=' + $ExtensionEffectId +
+                '；阶段 1、阶段 2 都实际命中并完成最终结算')
         }
     } elseif ($useShape) {
         Write-Host '[PASS] I-04 自定义形状原型测试通过'

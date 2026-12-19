@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -46,11 +47,20 @@ namespace ShuiHuEdit.App.Views.Human
         private readonly DispatcherTimer _timer;
         private readonly int[] _segmentEffectIds;      // 生效值（1 基；null = 不分段）
         private readonly List<SkillOverlayShapeCell> _shapeCells; // null/空 = 原版范围图案
+        private readonly int _stage1EffectId;          // 阶段 1 特效号（1 基；0 = 无）
+        private readonly int _stage2EffectId;          // 阶段 2 特效号（1 基；0 = 无）
+        private readonly int[] _effectHits;            // 按特效号索引的命中帧；null/缺失 = -1
         private int _previewSegment;
         private bool _suppressSegmentChange;
+        private bool _assumeStageTargets = true;
+        private bool _stageTargetToggleReady;
 
         private readonly List<BitmapSource> _casterFrames = new List<BitmapSource>();
         private readonly List<BitmapSource> _effectFrames = new List<BitmapSource>();
+        private readonly List<BitmapSource> _stage1Frames = new List<BitmapSource>();
+        private readonly List<BitmapSource> _stage2Frames = new List<BitmapSource>();
+        private EffectStageChainPlan _stagePlan;
+        private string _stageChainSummary = string.Empty;
 
         private readonly double[, ,] _centers = new double[GridN, GridN, 2];
         private readonly List<Point> _candidates = new List<Point>();   // 可选目标格（gx,gy 整数）
@@ -91,7 +101,10 @@ namespace ShuiHuEdit.App.Views.Human
                                        int groupK, int effect, int reach, int minReach, int aoe, int cat,
                                        string title, string info,
                                        int[] segmentEffectIds = null,
-                                       IList<SkillOverlayShapeCell> shapeCells = null)
+                                       IList<SkillOverlayShapeCell> shapeCells = null,
+                                       int stage1EffectId = 0,
+                                       int stage2EffectId = 0,
+                                       int[] effectHits = null)
             : this()
         {
             if (pal == null) throw new ArgumentNullException("pal");
@@ -108,6 +121,9 @@ namespace ShuiHuEdit.App.Views.Human
                 ? (int[])segmentEffectIds.Clone() : null;
             _shapeCells = shapeCells != null && shapeCells.Count > 0
                 ? new List<SkillOverlayShapeCell>(shapeCells) : null;
+            _stage1EffectId = stage1EffectId < 0 ? 0 : stage1EffectId;
+            _stage2EffectId = stage2EffectId < 0 ? 0 : stage2EffectId;
+            _effectHits = effectHits != null ? (int[])effectHits.Clone() : null;
             _previewSegment = 0;
             if (_segmentEffectIds != null)
             {
@@ -130,6 +146,7 @@ namespace ShuiHuEdit.App.Views.Human
             _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
             _timer.Tick += delegate { Tick(); };
             SetupSegmentSelector();
+            SetupStageTargetToggle();
             ReloadFrames();
         }
 
@@ -178,6 +195,24 @@ namespace ShuiHuEdit.App.Views.Human
 
         /// <summary>是否传入自定义命中形状。</summary>
         public bool HasCustomShape { get { return _shapeCells != null && _shapeCells.Count > 0; } }
+
+        public int Stage1EffectId { get { return _stage1EffectId; } }
+        public int Stage2EffectId { get { return _stage2EffectId; } }
+        public int Stage1FrameCount { get { return _stage1Frames.Count; } }
+        public int Stage2FrameCount { get { return _stage2Frames.Count; } }
+        public bool StageTargetAssumed { get { return _assumeStageTargets; } }
+        public int StageChainStepCount { get { return _stagePlan == null ? 0 : _stagePlan.Steps.Count; } }
+        public int StageChainEndFrame { get { return _stagePlan == null ? 0 : _stagePlan.EndFrame; } }
+        public int StageSettlementFrame { get { return _stagePlan == null ? -1 : _stagePlan.SettlementFrame; } }
+        public int StageSettlementStage { get { return _stagePlan == null ? -1 : _stagePlan.SettlementStage; } }
+        public string StageChainSummary { get { return _stageChainSummary ?? string.Empty; } }
+
+        /// <summary>仅供自检：切换阶段 2 的“当前格有合法目标”假定。</summary>
+        public void SetStageTargetAssumed(bool assumed)
+        {
+            if (ChkStageTarget != null)
+                ChkStageTarget.IsChecked = assumed;
+        }
 
         /// <summary>页内预览隐藏标题/详细说明，把高度留给地图和控制条。</summary>
         public bool ShowHeader
@@ -241,6 +276,29 @@ namespace ShuiHuEdit.App.Views.Human
             int id = _segmentEffectIds[index];
             _effect = id > 0 ? id - 1 : -1;
             ReloadFrames();
+        }
+
+        private void SetupStageTargetToggle()
+        {
+            if (ChkStageTarget == null) return;
+            _assumeStageTargets = true;
+            ChkStageTarget.IsChecked = true;
+            ChkStageTarget.Visibility = _stage2EffectId > 0 ? Visibility.Visible : Visibility.Collapsed;
+            ChkStageTarget.Checked += OnStageTargetChanged;
+            ChkStageTarget.Unchecked += OnStageTargetChanged;
+            _stageTargetToggleReady = true;
+        }
+
+        private void OnStageTargetChanged(object sender, RoutedEventArgs e)
+        {
+            if (!_stageTargetToggleReady) return;
+            bool assumed = ChkStageTarget.IsChecked == true;
+            if (assumed == _assumeStageTargets) return;
+            _assumeStageTargets = assumed;
+            _effectTick = 0;
+            BuildStagePlan();
+            BuildEffectCells();
+            Render();
         }
 
         // ---------------------------------------------------------------- 地图与范围
@@ -559,6 +617,109 @@ namespace ShuiHuEdit.App.Views.Human
 
         // ---------------------------------------------------------------- 特效铺格
 
+        private int GetStageHit(int effectId)
+        {
+            if (effectId <= 0 || _effectHits == null || effectId >= _effectHits.Length)
+                return EffectHitTable.Unknown;
+            return _effectHits[effectId];
+        }
+
+        private void LoadEffectFramesById(int effectId, List<BitmapSource> target)
+        {
+            target.Clear();
+            if (_eff == null || effectId <= 0) return;
+            int index = effectId - 1;
+            if (index < 0 || index >= _eff.Nb) return;
+            int n = _eff.FrameCount(index);
+            for (int i = 0; i < n; i++)
+            {
+                byte[] px;
+                int w, h, entry;
+                if (_eff.Frame(index, i, out px, out w, out h, out entry) != 0) continue;
+                BitmapSource bmp = BuildBitmap(px, w, h, _pal);
+                if (bmp != null) target.Add(bmp);
+            }
+        }
+
+        private void BuildStagePlan()
+        {
+            int mainId = _effect >= 0 ? _effect + 1 : 0;
+            EffectStageInfo stage0 = new EffectStageInfo(mainId, _effectFrames.Count, GetStageHit(mainId));
+            EffectStageInfo stage1 = new EffectStageInfo(_stage1EffectId, _stage1Frames.Count,
+                GetStageHit(_stage1EffectId));
+            EffectStageInfo stage2 = new EffectStageInfo(_stage2EffectId, _stage2Frames.Count,
+                GetStageHit(_stage2EffectId));
+            _stagePlan = EffectStageChainPlanner.Build(stage0, stage1, stage2, _assumeStageTargets);
+            UpdateStageStatusText();
+        }
+
+        private List<BitmapSource> GetStageFrames(int stage)
+        {
+            if (stage == 0) return _effectFrames;
+            if (stage == 1) return _stage1Frames;
+            if (stage == 2) return _stage2Frames;
+            return null;
+        }
+
+        private EffectStageChainStep FindStageStep(int localFrame)
+        {
+            if (_stagePlan == null || localFrame < 0) return null;
+            for (int i = 0; i < _stagePlan.Steps.Count; i++)
+            {
+                EffectStageChainStep s = _stagePlan.Steps[i];
+                if (localFrame >= s.StartFrame && localFrame < s.EndFrame) return s;
+            }
+            return null;
+        }
+
+        private void UpdateStageStatusText()
+        {
+            if (TxtStage == null) return;
+            if (_stage1EffectId <= 0 && _stage2EffectId <= 0)
+            {
+                _stageChainSummary = string.Empty;
+                TxtStage.Text = string.Empty;
+                TxtStage.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            var sb = new StringBuilder("阶段链：");
+            if (_stagePlan != null && _stagePlan.Steps.Count > 0)
+            {
+                for (int i = 0; i < _stagePlan.Steps.Count; i++)
+                {
+                    if (i > 0) sb.Append(" → ");
+                    EffectStageChainStep step = _stagePlan.Steps[i];
+                    sb.Append("阶段 ").Append(step.Stage)
+                      .Append("（fx ").Append(step.EffectId).Append("）");
+                }
+            }
+            else
+            {
+                sb.Append("当前主特效无可解码帧");
+            }
+
+            if (_stage2EffectId > 0)
+                sb.Append(_assumeStageTargets
+                    ? " · 阶段 2 目标：假定有合法目标"
+                    : " · 阶段 2 目标：假定无合法目标（不生成阶段 2）");
+            if (_stagePlan != null)
+            {
+                if (_stagePlan.SettlementFrame >= 0)
+                {
+                    sb.Append(" · 结算：每格链起点 +").Append(_stagePlan.SettlementFrame)
+                      .Append(" 帧（阶段 ").Append(_stagePlan.SettlementStage).Append(" 命中）");
+                }
+                else
+                {
+                    sb.Append(" · 没有可到达的命中帧");
+                }
+            }
+            _stageChainSummary = sb.ToString();
+            TxtStage.Text = _stageChainSummary;
+            TxtStage.Visibility = Visibility.Visible;
+        }
+
         /// <summary>
         /// 按「数据层定义的释放范围」给每格造一个特效 Image（模拟原版母特效逐格生成子特效）：
         /// 扩张步/环越晚，起始帧越晚（每步 1 帧 = 40 ms），形成按图案逐格铺开的观感。
@@ -572,7 +733,7 @@ namespace ShuiHuEdit.App.Views.Human
             _effectTick = 0;
             _effectCycle = 1;
 
-            if (_effectFrames.Count == 0 || _eff == null || _effect < 0) return;
+            if (_stagePlan == null || _stagePlan.Steps.Count == 0 || _eff == null || _effect < 0) return;
 
             int maxStep = 0;
             for (int i = 0; i < _affected.Count; i++)
@@ -588,24 +749,27 @@ namespace ShuiHuEdit.App.Views.Human
                 _effectDists.Add(step);
             }
 
-            // 一轮播放长度 = 特效帧数 + 最大扩张步；播完从头循环
-            _effectCycle = _effectFrames.Count + maxStep * EffectDelayPerCell;
+            // 一轮播放长度 = 阶段链总长度 + 最大扩张步；播完从头循环
+            _effectCycle = _stagePlan.EndFrame + maxStep * EffectDelayPerCell;
             if (_effectCycle <= 0) _effectCycle = 1;
         }
 
         /// <summary>按当前 tick 更新每格特效的帧（未到起始帧 / 播完的格子隐藏）。</summary>
         private void UpdateEffectFrames()
         {
-            if (_effectImages.Count == 0 || _effectFrames.Count == 0) return;
+            if (_effectImages.Count == 0) return;
             for (int i = 0; i < _effectImages.Count; i++)
             {
-                int fi = _effectTick - _effectDists[i] * EffectDelayPerCell;
-                if (fi < 0 || fi >= _effectFrames.Count)
+                int local = _effectTick - _effectDists[i] * EffectDelayPerCell;
+                EffectStageChainStep step = FindStageStep(local);
+                List<BitmapSource> frames = step == null ? null : GetStageFrames(step.Stage);
+                int fi = step == null ? -1 : local - step.StartFrame;
+                if (frames == null || fi < 0 || fi >= frames.Count)
                 {
                     _effectImages[i].Visibility = Visibility.Hidden;
                     continue;
                 }
-                BitmapSource bmp = _effectFrames[fi];
+                BitmapSource bmp = frames[fi];
                 Image img = _effectImages[i];
                 img.Source = bmp;
                 img.Visibility = Visibility.Visible;
@@ -649,18 +813,10 @@ namespace ShuiHuEdit.App.Views.Human
             }
 
             _effectFrames.Clear();
-            if (_eff != null && _effect >= 0)
-            {
-                int n = _eff.FrameCount(_effect);
-                for (int i = 0; i < n; i++)
-                {
-                    byte[] px;
-                    int w, h, entry;
-                    if (_eff.Frame(_effect, i, out px, out w, out h, out entry) != 0) continue;
-                    BitmapSource bmp = BuildBitmap(px, w, h, _pal);
-                    if (bmp != null) _effectFrames.Add(bmp);
-                }
-            }
+            LoadEffectFramesById(_effect >= 0 ? _effect + 1 : 0, _effectFrames);
+            LoadEffectFramesById(_stage1EffectId, _stage1Frames);
+            LoadEffectFramesById(_stage2EffectId, _stage2Frames);
+            BuildStagePlan();
 
             string noEffect = string.Empty;
             if (_effectFrames.Count == 0)
@@ -691,7 +847,9 @@ namespace ShuiHuEdit.App.Views.Human
             }
             SceneNoEffect.Text = noEffect;
 
-            BtnPlay.IsEnabled = _casterFrames.Count > 1 || _effectFrames.Count > 1;
+            bool canAnimate = _casterFrames.Count > 1 ||
+                              (_stagePlan != null && _stagePlan.EndFrame > 1);
+            BtnPlay.IsEnabled = canAnimate;
             BtnF0.FontWeight = _facing == 0 ? FontWeights.Bold : FontWeights.Normal;
             BtnF1.FontWeight = _facing == 1 ? FontWeights.Bold : FontWeights.Normal;
             BtnF2.FontWeight = _facing == 2 ? FontWeights.Bold : FontWeights.Normal;
@@ -701,7 +859,7 @@ namespace ShuiHuEdit.App.Views.Human
             _effectTick = 0;
             BuildEffectCells();
             Render();
-            if (_timer != null && !_timer.IsEnabled && (_casterFrames.Count > 1 || _effectFrames.Count > 1))
+            if (_timer != null && !_timer.IsEnabled && canAnimate)
             {
                 _timer.Start();
                 BtnPlay.Content = "暂停";

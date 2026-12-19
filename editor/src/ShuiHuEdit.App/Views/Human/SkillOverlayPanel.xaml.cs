@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -310,11 +311,20 @@ namespace ShuiHuEdit.App.Views.Human
                 return;
             }
 
+            ExtensionEffectSourcePreview preview;
+            try
+            {
+                preview = workspace.PreviewImportEffect(sourceDir, 0);
+            }
+            catch (Exception ex)
+            {
+                DialogFx.Error(owner, "ShuiHuEdit — 导入拓展特效", "素材预检失败：" + ex.Message);
+                return;
+            }
+
             string packPath = Path.Combine(workspace.ExtensionPackDirectory, EffectExtensionPack.ManifestFileName);
-            string question =
-                "素材目录：\r\n" + sourceDir + "\r\n\r\n" +
-                "将把 manifest.json 声明的帧与音效追加到：\r\n" + packPath + "\r\n\r\n" +
-                "不会改写 Data\\EFFECT.LIB / MAN.LIB；导入后还需保存 logic-skills 并重启游戏才会生效。";
+            string question = BuildImportQuestion(workspace, preview, packPath, "新特效 " +
+                preview.EffectId.ToString(CultureInfo.InvariantCulture));
             if (workspace.IsGameRunning)
                 question += "\r\n\r\n⚠ 检测到游戏正在运行：新拓展特效需重启游戏才会加载。";
             if (MessageBox.Show(owner, question, "ShuiHuEdit — 导入拓展特效",
@@ -353,6 +363,137 @@ namespace ShuiHuEdit.App.Views.Human
                          "请保存拓展修改并重启游戏（hook 启动时合并 bin\\effects-ext）。" +
                          (workspace.InventoryError != null ? "\r\n资源清单重新读取提示：" + workspace.InventoryError : string.Empty);
             DialogFx.Info(owner, "ShuiHuEdit — 导入拓展特效", msg);
+        }
+
+        private void OnImportPngSequenceClick(object sender, RoutedEventArgs e)
+        {
+            var vm = DataContext as SkillOverlayViewModel;
+            if (vm == null || vm.Workspace == null) return;
+            SkillOverlayWorkspace workspace = vm.Workspace;
+            Window owner = Window.GetWindow(this);
+            if (string.IsNullOrEmpty(workspace.ExtensionPackDirectory))
+            {
+                MessageBox.Show("未找到逻辑层 bin 目录，无法写拓展特效包。", "ShuiHuEdit — 导入 PNG 序列",
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            string pngDir;
+            using (var dlg = new System.Windows.Forms.FolderBrowserDialog())
+            {
+                dlg.Description = "选择 PNG 序列目录（只导入该目录顶层的 PNG 文件）";
+                dlg.ShowNewFolderButton = false;
+                if (!string.IsNullOrEmpty(workspace.DataDirectory))
+                {
+                    string parent = Path.GetDirectoryName(workspace.DataDirectory);
+                    if (!string.IsNullOrEmpty(parent) && Directory.Exists(parent))
+                        dlg.SelectedPath = parent;
+                }
+                if (dlg.ShowDialog() != System.Windows.Forms.DialogResult.OK) return;
+                pngDir = dlg.SelectedPath;
+            }
+
+            string leaf = Path.GetFileName(pngDir.TrimEnd(Path.DirectorySeparatorChar,
+                Path.AltDirectorySeparatorChar));
+            var options = new PngSequenceImportWindow(pngDir, leaf) { Owner = owner };
+            if (options.ShowDialog() != true) return;
+
+            ExtensionEffectSourcePreview preview;
+            try
+            {
+                preview = workspace.PreviewPngSequenceImport(pngDir, options.HitValue,
+                    options.EffectName, options.AnchorMode);
+            }
+            catch (Exception ex)
+            {
+                DialogFx.Error(owner, "ShuiHuEdit — 导入 PNG 序列", "素材预检失败：" + ex.Message);
+                return;
+            }
+
+            string packPath = Path.Combine(workspace.ExtensionPackDirectory,
+                EffectExtensionPack.ManifestFileName);
+            string question = BuildImportQuestion(workspace, preview, packPath, "PNG 序列");
+            if (MessageBox.Show(owner, question, "ShuiHuEdit — 导入 PNG 序列",
+                    MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
+                return;
+
+            ExtensionEffectImportResult result;
+            try
+            {
+                result = workspace.ImportPngSequence(pngDir, options.HitValue,
+                    options.EffectName, options.AnchorMode);
+            }
+            catch (Exception ex)
+            {
+                DialogFx.Error(owner, "ShuiHuEdit — 导入 PNG 序列", "导入失败：" + ex.Message);
+                return;
+            }
+
+            vm.RefreshResources();
+            string selectNote;
+            string selectError;
+            if (vm.SelectNewEffect(result.NewEffectId, out selectError))
+                selectNote = "已为当前技能选择整招拓展特效 " + result.NewEffectId + "。";
+            else
+                selectNote = "拓展特效已写入，但未自动选中：" + selectError;
+            RaiseResourcesChanged();
+
+            string msg = "已从 PNG 序列导入拓展特效 " + result.NewEffectId +
+                         "（" + result.Name + "，" + result.FrameCount + " 帧，hit=" + result.Hit + "）。\r\n" +
+                         "拓展包：" + result.PackFilePath + "\r\n" +
+                         (result.BackupDirectory != null
+                             ? "旧包备份目录：" + result.BackupDirectory + "\r\n"
+                             : string.Empty) +
+                         "原版 EFFECT.LIB / MAN.LIB 未改写。\r\n" +
+                         selectNote + "\r\n" +
+                         "请保存拓展修改并重启游戏（hook 启动时合并 bin\\effects-ext）。" +
+                         (workspace.InventoryError != null
+                             ? "\r\n资源清单重新读取提示：" + workspace.InventoryError
+                             : string.Empty);
+            DialogFx.Info(owner, "ShuiHuEdit — 导入 PNG 序列", msg);
+        }
+
+        private void OnManageEffectsClick(object sender, RoutedEventArgs e)
+        {
+            var vm = DataContext as SkillOverlayViewModel;
+            if (vm == null || vm.Workspace == null) return;
+            Window owner = Window.GetWindow(this);
+            var dlg = new EffectPackManagerWindow(vm.Workspace) { Owner = owner };
+            dlg.ShowDialog();
+            if (!dlg.Changed) return;
+            vm.RefreshResources();
+            RaiseResourcesChanged();
+        }
+
+        private static string BuildImportQuestion(SkillOverlayWorkspace workspace,
+            ExtensionEffectSourcePreview preview, string packPath, string label)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("将追加到拓展特效包（" + label + "）：");
+            sb.AppendLine();
+            sb.AppendLine("编号：" + preview.EffectId.ToString(CultureInfo.InvariantCulture));
+            sb.AppendLine("名称：" + preview.SuggestedName);
+            sb.AppendLine("格式：" + preview.Format);
+            if (!string.IsNullOrEmpty(preview.SourceName))
+                sb.AppendLine("来源：" + preview.SourceName +
+                              (preview.SourceEffectId > 0
+                                  ? "（原特效 " + preview.SourceEffectId.ToString(CultureInfo.InvariantCulture) + "）"
+                                  : string.Empty));
+            sb.AppendLine("帧数：" + preview.FrameCount.ToString(CultureInfo.InvariantCulture));
+            sb.AppendLine("命中帧：" + preview.Hit.ToString(CultureInfo.InvariantCulture));
+            sb.AppendLine("音效：" + (preview.HasSound ? "有" : "无"));
+            sb.AppendLine("素材目录：" + preview.SourceDirectory);
+            sb.AppendLine("目标包：" + packPath);
+            sb.AppendLine();
+            if (preview.Warnings != null && preview.Warnings.Count > 0)
+            {
+                sb.AppendLine("提示：");
+                for (int i = 0; i < preview.Warnings.Count; i++)
+                    sb.AppendLine("· " + preview.Warnings[i]);
+                sb.AppendLine();
+            }
+            sb.Append("不会改写 Data\\EFFECT.LIB / MAN.LIB；导入后还需保存 logic-skills 并重启游戏才会生效。");
+            return sb.ToString();
         }
 
         private static int CountActionGroups(SkillOverlayWorkspace workspace, int classIndex)

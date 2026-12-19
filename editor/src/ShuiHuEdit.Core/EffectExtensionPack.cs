@@ -46,6 +46,12 @@ namespace ShuiHuEdit.Core
         public string PackFilePath { get; internal set; }
         public string BackupPath { get; internal set; }
         public string SourceDirectory { get; internal set; }
+        public bool ReplacedExisting { get; internal set; }
+        public bool ResultHasSound { get; internal set; }
+        public int PreviousFrameCount { get; internal set; }
+        public int PreviousHit { get; internal set; }
+        public string PreviousName { get; internal set; }
+        public string BackupDirectory { get; internal set; }
     }
 
     /// <summary>
@@ -61,7 +67,7 @@ namespace ShuiHuEdit.Core
     /// <para>帧文件是 width*height 字节的 8bpp 索引，0 = 透明。特效编号必须从原版
     /// EFFECT.LIB 表B 条数 + 1 开始连续递增；hook 会用这个顺序追加表B。</para>
     /// </summary>
-    public sealed class EffectExtensionPack
+    public sealed partial class EffectExtensionPack
     {
         public const string DirectoryName = "effects-ext";
         public const string ManifestFileName = "pack.txt";
@@ -451,65 +457,12 @@ namespace ShuiHuEdit.Core
             int newId = originalEffectCount + 1 + pack.Effects.Count;
             if (newId > 255) throw new InvalidOperationException("拓展特效编号超过 255");
 
-            MiniJsonValue root = MiniJsonParser.Parse(File.ReadAllText(manifestPath, Encoding.UTF8));
-            MiniJsonValue framesNode = root.Get("frames");
-            if (framesNode == null || framesNode.Type != MiniJsonValue.Kind.Array ||
-                framesNode.Items.Count == 0)
-                throw new FormatException("manifest.json 没有 frames");
-            if (framesNode.Items.Count > MaxFramesPerEffect)
-                throw new InvalidOperationException("帧数超过上限 " + MaxFramesPerEffect);
+            EffectSourceData source = ReadExportSource(sourceDirectory, palettePath);
+            List<ExtensionEffectFrame> frames = source.Frames;
+            List<byte[]> rawFrames = source.RawFrames;
+            int hit = source.Hit;
 
-            MiniJsonValue hitNode = root.Get("hitTiming");
-            int hit = hitNode != null ? hitNode.GetInt("rawValue", 1) : 1;
-            if (hit < -32768 || hit > 32767) throw new FormatException("hitTiming.rawValue 超出 i16");
-
-            string skillName = root.Get("target") != null
-                ? root.Get("target").GetString("skillName", null) : null;
-            int sourceEffectId = root.Get("source") != null ? root.Get("source").GetInt("effectId", 0) : 0;
-            string soundRelative = root.Get("sound") != null
-                ? root.Get("sound").GetString("packagedFile", null) : null;
-
-            var frames = new List<ExtensionEffectFrame>();
-            var rawFrames = new List<byte[]>();
-            var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            for (int i = 0; i < framesNode.Items.Count; i++)
-            {
-                MiniJsonValue fn = framesNode.Items[i];
-                int index = fn.GetInt("index", i);
-                int w = fn.GetInt("width", 0);
-                int h = fn.GetInt("height", 0);
-                int ax = fn.GetInt("anchorX", 0);
-                int ay = fn.GetInt("anchorY", 0);
-                string file = fn.GetString("fileRgba", null);
-                if (index != i) throw new FormatException("manifest.json 的帧 index 必须从 0 连续递增");
-                if (w < 1 || w > MaxDimension || h < 1 || h > MaxDimension)
-                    throw new FormatException("第 " + i + " 帧尺寸非法");
-                if (ax < -32768 || ax > 32767 || ay < -32768 || ay > 32767)
-                    throw new FormatException("第 " + i + " 帧锚点超出 i16");
-                if (!IsSafeRelative(file)) throw new FormatException("第 " + i + " 帧 fileRgba 非法");
-                string fullFrame = Path.Combine(sourceDirectory, file.Replace('/', Path.DirectorySeparatorChar));
-                if (!File.Exists(fullFrame)) throw new FileNotFoundException("找不到帧图", fullFrame);
-                string baseName = Path.GetFileName(fullFrame);
-                if (!usedNames.Add(baseName))
-                    throw new FormatException("帧文件名重复");
-                rawFrames.Add(ReadRgbaFrame(fullFrame, palettePath, w, h));
-                frames.Add(new ExtensionEffectFrame
-                {
-                    Index = index,
-                    Width = w,
-                    Height = h,
-                    AnchorX = ax,
-                    AnchorY = ay,
-                    RelativePath = "frames/" + newId.ToString(CultureInfo.InvariantCulture) +
-                                   "/frame_" + i.ToString("D2", CultureInfo.InvariantCulture) + ".idx"
-                });
-            }
-
-            string name = !string.IsNullOrEmpty(skillName)
-                ? skillName + "_fx" + (sourceEffectId > 0 ? sourceEffectId.ToString(CultureInfo.InvariantCulture) : newId.ToString(CultureInfo.InvariantCulture))
-                : "fx_" + newId.ToString(CultureInfo.InvariantCulture);
-            name = SanitizeToken(name) + "_" + newId.ToString(CultureInfo.InvariantCulture);
-            if (name.Length > 95) name = name.Substring(0, 95);
+            string name = BuildExportImportName(source, newId);
 
             var effect = new ExtensionEffect
             {
@@ -544,14 +497,9 @@ namespace ShuiHuEdit.Core
                         frames[i].RelativePath.Replace('/', Path.DirectorySeparatorChar));
                     File.WriteAllBytes(dest, rawFrames[i]);
                 }
-                if (!string.IsNullOrEmpty(soundRelative))
+                if (!string.IsNullOrEmpty(source.SoundSourcePath))
                 {
-                    if (!IsSafeRelative(soundRelative))
-                        throw new FormatException("sound.packagedFile 必须是相对路径");
-                    string soundSource = Path.Combine(sourceDirectory,
-                        soundRelative.Replace('/', Path.DirectorySeparatorChar));
-                    if (!File.Exists(soundSource))
-                        throw new FileNotFoundException("manifest.json 声明的音效不存在", soundSource);
+                    string soundSource = source.SoundSourcePath;
                     string ext = Path.GetExtension(soundSource);
                     if (string.IsNullOrEmpty(ext)) ext = ".wav";
                     string soundDir = Path.Combine(Path.GetFullPath(packDirectory), "sound");

@@ -107,11 +107,11 @@ namespace ShuiHuEdit.Cli
         }
 
         /// <summary>单位行（窄模式 2 行、宽模式 1 行，<c>cli.c:206</c>/<c>cli.c:227</c>）。</summary>
-        public static void PrintUnit(ShUnit u)
+        public static void PrintUnit(ShUnit u, byte[] hiddenBits)
         {
             if (!CliOut.Wide)
             {
-                PrintUnitRows(u);
+                PrintUnitRows(u, hiddenBits);
                 return;
             }
 
@@ -130,12 +130,12 @@ namespace ShuiHuEdit.Cli
                           CliText.RightU(u[ShField.Move], 3) + " ";
 
             line += PrintSlots(u);
-            line += HiddenText(u);
+            line += HiddenText(hiddenBits);
             CliOut.Line(line);
         }
 
         /// <summary>窄模式的单位行（<c>print_unit_rows</c>：固定 2 行，第 2 行是槽/隐藏技）。</summary>
-        private static void PrintUnitRows(ShUnit u)
+        private static void PrintUnitRows(ShUnit u, byte[] hiddenBits)
         {
             string line1 = " " + CliText.RightU(u.Id, 2) + " " +
                            CliText.PadDisplay(u.Name, 9) +
@@ -153,7 +153,7 @@ namespace ShuiHuEdit.Cli
             CliOut.Line(line1);
 
             string line2 = "      槽 " + PrintSlots(u);
-            if (u.HiddenLen > 0) line2 += "   隐藏技" + HiddenText(u);
+            if (hiddenBits != null && hiddenBits.Length > 0) line2 += "   隐藏技" + HiddenText(hiddenBits);
             CliOut.Line(line2);
         }
 
@@ -170,20 +170,23 @@ namespace ShuiHuEdit.Cli
             return "[" + string.Join(",", parts) + "]";
         }
 
-        /// <summary>旧 <c>print_hidden</c>：无标志块→空串；全 0→<c>" 全解锁"</c>；否则 <c>" "</c> + 数字串。</summary>
-        public static string HiddenText(ShUnit u)
+        /// <summary>
+        /// 隐藏技标志的紧凑文本（旧 <c>print_hidden</c> 格式）：无隐藏技→空串；全 0→<c>" 全解锁"</c>；
+        /// 否则 <c>" "</c> + 从首个非 0 起的数字串。
+        /// </summary>
+        public static string HiddenText(byte[] hiddenBits)
         {
-            if (u.HiddenLen <= 0) return string.Empty;
+            if (hiddenBits == null || hiddenBits.Length <= 0) return string.Empty;
             int first = -1;
-            for (int i = 0; i < u.HiddenLen; i++)
+            for (int i = 0; i < hiddenBits.Length; i++)
             {
-                if (u.Hidden[i] != 0) { first = i; break; }
+                if (hiddenBits[i] != 0) { first = i; break; }
             }
             if (first < 0) return " 全解锁";
 
             var sb = new System.Text.StringBuilder();
             sb.Append(' ');
-            for (int i = first; i < u.HiddenLen; i++) sb.Append(u.Hidden[i].ToString());
+            for (int i = first; i < hiddenBits.Length; i++) sb.Append(hiddenBits[i].ToString());
             return sb.ToString();
         }
 

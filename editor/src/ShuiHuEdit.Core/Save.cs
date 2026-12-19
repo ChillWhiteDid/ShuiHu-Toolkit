@@ -63,7 +63,11 @@ namespace ShuiHuEdit.Core
         /// <summary>7 个槽的道具 id（1 基，0=空）；旧 <c>slots[SH_SLOT_COUNT]</c>。</summary>
         public byte[] Slots = new byte[SaveLayout.SlotCount];
 
-        /// <summary>隐藏技标志块原样（0=已领悟 / 1=未领悟，长度 = 旧 <c>hidden_len</c>）；旧 <c>hidden[SH_HIDDEN_MAX]</c>。</summary>
+        /// <summary>
+        /// 旧“标志块”扫描结果（0=已领悟 / 1=未领悟，长度 = 旧 <c>hidden_len</c>，最多 8 字节）；
+        /// 旧 <c>hidden[SH_HIDDEN_MAX]</c>。它可能把技能标志数组前面无关的 0 也带进来，且只覆盖尾部，
+        /// 不能用于判断某职业全部隐藏技；请用 <see cref="ShSave.TryGetHiddenSkillFlags"/>。
+        /// </summary>
         public byte[] Hidden = new byte[SaveLayout.HiddenMax];
 
         /// <summary>标志块实际长度；0 = 没找到标志块。旧 <c>hidden_len</c>。</summary>
@@ -520,6 +524,10 @@ namespace ShuiHuEdit.Core
         /// <paramref name="slots"/> &gt; 0 时只清「标记前最后 slots 格」（= 该职业隐藏技条数，来自 HUMAN 模块）；
         /// <paramref name="slots"/> ≤ 0 时清空整个回溯到的块。</para>
         ///
+        /// <para><b>旧模型，仅保留兼容</b>：把隐藏技当成标志块末尾的 slots 格。实际游戏的技能标志数组
+        /// 长度 = 职业全部技能条数，隐藏技可能位于中间（如楊志职业 14 的隐藏技在 7 条中的下标 1..3）。
+        /// 这种尾部清零会失败；界面/CLI 应使用 <see cref="UnlockHidden(int, ShHuman)"/>。</para>
+        ///
         /// <returns>实际清零的格数；0 = 没找到标志块；-1 = 下标非法。对应旧 <c>sh_unlock_hidden</c>。</returns>
         /// </summary>
         public int UnlockHidden(int idx, int slots)
@@ -555,6 +563,103 @@ namespace ShuiHuEdit.Core
                 return cleared;
             }
             return 0;
+        }
+
+        /// <summary>
+        /// 读取某角色的技能标志数组（长度为该职业技能条数，位于锚点 +<see cref="SaveLayout.SkillFlagsRel"/>）。
+        /// 0 = 可用/已领悟，1 = 未领悟。隐藏技的位置由 HUMAN.HUM 每条技能的隐藏标志决定，
+        /// 不能按“末尾 N 格”推断。数据不是 0/1、职业无技能或偏移越界时返回 false。
+        /// </summary>
+        public bool TryGetSkillFlags(int idx, ShHuman human, out byte[] flags)
+        {
+            flags = null;
+            if (Data == null || human == null) return false;
+            if (idx < 0 || idx >= Units.Count) return false;
+
+            ShUnit u = Units[idx];
+            int n;
+            try { n = human.SkillCount(u.Id); }
+            catch (Exception) { return false; }
+            if (n <= 0) return false;
+
+            int start = u.Anchor + SaveLayout.SkillFlagsRel;
+            if (start < 0 || start + n > Data.Length) return false;
+
+            byte[] tmp = new byte[n];
+            for (int i = 0; i < n; i++)
+            {
+                byte b = Data[start + i];
+                if (b > 1) return false;
+                tmp[i] = b;
+            }
+            flags = tmp;
+            return true;
+        }
+
+        /// <summary>
+        /// 读取某角色“隐藏技”对应的标志（只挑 HUMAN.HUM 中隐藏标志为 1 的技能下标），
+        /// 顺序与技能表/技能树一致。职业没有隐藏技时返回长度为 0 的数组。
+        /// </summary>
+        public bool TryGetHiddenSkillFlags(int idx, ShHuman human, out byte[] hiddenFlags)
+        {
+            hiddenFlags = null;
+            byte[] flags;
+            if (!TryGetSkillFlags(idx, human, out flags)) return false;
+
+            ShUnit u = Units[idx];
+            byte[] tmp = new byte[flags.Length];
+            int count = 0;
+            for (int i = 0; i < flags.Length; i++)
+            {
+                bool hidden;
+                try { hidden = human.SkillHidden(u.Id, i) != 0; }
+                catch (Exception) { return false; }
+                if (hidden) tmp[count++] = flags[i];
+            }
+            if (count != tmp.Length)
+            {
+                byte[] exact = new byte[count];
+                Array.Copy(tmp, exact, count);
+                tmp = exact;
+            }
+            hiddenFlags = tmp;
+            return true;
+        }
+
+        /// <summary>
+        /// 按游戏规则解锁隐藏技：在技能标志数组里找到第一个非 0 标志，从该格清到数组末尾。
+        /// 对应 REA 反编译 <c>FUN_00408DC0</c> 使用古武術祕笈时的循环（不是“清最后 N 格”）。
+        /// 这样楊志等隐藏技不在末尾的职业也能正确解锁。
+        /// </summary>
+        /// <returns>实际清零的字节数；0 = 已全部领悟/无隐藏技；-1 = 下标非法。</returns>
+        public int UnlockHidden(int idx, ShHuman human)
+        {
+            if (Data == null) return ShErr.BadArg;
+            if (idx < 0 || idx >= Units.Count) return ShErr.BadArg;
+
+            ShUnit u = Units[idx];
+            byte[] flags;
+            if (!TryGetSkillFlags(idx, human, out flags)) return 0;
+
+            int hidN;
+            try { hidN = human.SkillHiddenCount(u.Id); }
+            catch (Exception) { return 0; }
+            if (hidN <= 0) return 0;
+
+            int first = -1;
+            for (int i = 0; i < flags.Length; i++)
+            {
+                if (flags[i] == 0) continue;
+                first = i;
+                break;
+            }
+            if (first < 0) return 0;
+
+            int start = u.Anchor + SaveLayout.SkillFlagsRel;
+            int count = flags.Length - first;
+            Array.Clear(Data, start + first, count);
+            FindHidden(Data, u);
+            return count;
         }
 
         // ==================== 写盘 ====================

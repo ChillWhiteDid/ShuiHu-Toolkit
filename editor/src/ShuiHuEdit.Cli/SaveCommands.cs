@@ -46,8 +46,8 @@ namespace ShuiHuEdit.Cli
             LoadDataFiles(path, out human, out goods);
             WireMoveLookups(human, goods);
 
-            if (cmd == "-list" || cmd == "-m") return CmdList(s, path, cmd, doMeta);
-            if (cmd == "-verify") return CmdVerify(s, path);
+            if (cmd == "-list" || cmd == "-m") return CmdList(s, path, cmd, doMeta, human);
+            if (cmd == "-verify") return CmdVerify(s, path, human);
             if (cmd == "-money") return CmdMoney(a, argc, s, path, doYes);
             if (cmd == "-set") return CmdSet(a, argc, s, path, doYes);
             if (cmd == "-items") return CmdItems(a, argc, s, goods);
@@ -125,9 +125,17 @@ namespace ShuiHuEdit.Cli
             ShSave.ItemMoveLookup = (goods == null) ? (Func<int, int>)null : (id => goods.ItemMove(id));
         }
 
+        /// <summary>按 HUMAN 隐藏技顺序读取某单位的标志；读不到时返回 null。</summary>
+        private static byte[] HiddenBitsOf(ShSave s, int idx, ShHuman human)
+        {
+            if (human == null) return null;
+            byte[] bits;
+            return s.TryGetHiddenSkillFlags(idx, human, out bits) ? bits : null;
+        }
+
         // ================================================================== -list / -m
 
-        private static int CmdList(ShSave s, string path, string cmd, bool doMeta)
+        private static int CmdList(ShSave s, string path, string cmd, bool doMeta, ShHuman human)
         {
             int playable = 0;
             for (int i = 0; i < s.Count; i++) if (s.Units[i].IsPlayable) playable++;
@@ -139,7 +147,7 @@ namespace ShuiHuEdit.Cli
             for (int i = 0; i < s.Count; i++)
             {
                 if (!s.Units[i].IsPlayable) continue;
-                Formatters.PrintUnit(s.Units[i]);
+                Formatters.PrintUnit(s.Units[i], HiddenBitsOf(s, i, human));
             }
 
             // 同一 type id 多条记录时提示一次（只对可编辑 id；<c>cli.c:778</c>–802）。
@@ -170,7 +178,7 @@ namespace ShuiHuEdit.Cli
                 for (int i = 0; i < s.Count; i++)
                 {
                     if (s.Units[i].IsPlayable) continue;
-                    Formatters.PrintUnit(s.Units[i]);
+                    Formatters.PrintUnit(s.Units[i], HiddenBitsOf(s, i, human));
                 }
             }
             return 0;
@@ -178,13 +186,13 @@ namespace ShuiHuEdit.Cli
 
         // ================================================================== -verify
 
-        private static int CmdVerify(ShSave s, string path)
+        private static int CmdVerify(ShSave s, string path, ShHuman human)
         {
             Formatters.PrintVerifyHeader(s, path);
             for (int i = 0; i < s.Count; i++)
             {
                 if (!s.Units[i].IsPlayable) continue;
-                Formatters.PrintUnit(s.Units[i]);
+                Formatters.PrintUnit(s.Units[i], HiddenBitsOf(s, i, human));
             }
             CliOut.Line("结论   : 结构完整（锚点与类型 id 均可解析）");
             return 0;
@@ -320,7 +328,7 @@ namespace ShuiHuEdit.Cli
                                     s.Units[i][ShField.Level] + "）=====\r\n");
                 }
                 // 树文本本身行尾是 \r\n，再经文本模式 → CR CR LF。
-                CliOut.TextMode(SkillTree.Build(s.Units[i], human));
+                CliOut.TextMode(SkillTree.Build(s.Units[i], human, HiddenBitsOf(s, i, human)));
             }
 
             if (hits == 0)
@@ -502,13 +510,25 @@ namespace ShuiHuEdit.Cli
                 return 1;
             }
 
-            int n = s.UnlockHidden(idx, hidN);
+            byte[] bits = HiddenBitsOf(s, idx, human);
+            bool any = false;
+            if (bits != null)
+            {
+                for (int k = 0; k < bits.Length; k++) { if (bits[k] != 0) { any = true; break; } }
+                if (!any)
+                {
+                    CliOut.Line("[计划] 该角色的隐藏技已经全部领悟，无需解锁。");
+                    return 0;
+                }
+            }
+
+            int n = s.UnlockHidden(idx, human);
             if (n <= 0)
             {
-                CliOut.Line("[拒绝] 未找到隐藏技标志块（该角色还没学过隐藏技，或标志块位置与已知职业不同）");
+                CliOut.Line("[拒绝] 未找到可清零的技能标志（存档记录与职业技能表不匹配）");
                 return 1;
             }
-            CliOut.Line("[计划] 将清零 " + n + " 格标志（该职业隐藏技共 " + hidN + " 段）");
+            CliOut.Line("[计划] 从第一个未领悟标志起清零，共 " + n + " 格技能标志（隐藏技 " + hidN + " 段）");
 
             if (!doYes)
             {

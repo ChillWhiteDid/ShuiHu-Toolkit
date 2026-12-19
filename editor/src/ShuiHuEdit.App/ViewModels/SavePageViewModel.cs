@@ -35,10 +35,9 @@ namespace ShuiHuEdit.App.ViewModels
             public int Anchor;
             public int Id;
             public int Team;
-            public int HiddenLen;
             public int[] F;
             public byte[] Slots;
-            public byte[] Hidden;
+            public byte[] HiddenBits;
         }
 
         // ---------------------------------------------------------------- 状态
@@ -284,27 +283,39 @@ namespace ShuiHuEdit.App.ViewModels
                 if (!_hasSave) return "隐藏技：—";
                 ShUnit u = SelectedUnit;
                 if (u == null) return "隐藏技：（未选中角色）";
-                if (u.HiddenLen <= 0) return "隐藏技：（无标志块）";
+                if (_human == null) return "隐藏技：（找不到 HUMAN.HUM）";
+                if (u.Id > 17) return "隐藏技：（NPC / 杂兵没有隐藏技）";
+                int hidN;
+                try { hidN = _human.SkillHiddenCount(u.Id); }
+                catch (Exception) { return "隐藏技：（职业记录无效）"; }
+                if (hidN <= 0) return "隐藏技：（该职业没有隐藏技）";
+                byte[] bits;
+                if (!_save.TryGetHiddenSkillFlags(SelectedRow.UnitIndex, _human, out bits))
+                    return "隐藏技：（读取技能标志失败）";
+                if (bits.Length != hidN) return "隐藏技：（职业技能表与存档不匹配）";
                 bool any = false;
-                for (int i = 0; i < u.HiddenLen; i++) { if (u.Hidden[i] != 0) { any = true; break; } }
-                if (!any) return "隐藏技：已全部领悟（" + u.HiddenLen + " 段）";
-
+                for (int i = 0; i < bits.Length; i++) { if (bits[i] != 0) { any = true; break; } }
+                if (!any) return "隐藏技：已全部领悟（" + hidN + " 段）";
                 var sb = new System.Text.StringBuilder();
-                for (int i = 0; i < u.HiddenLen; i++) sb.Append(u.Hidden[i] == 0 ? '0' : '1');
-                return "隐藏技：" + sb + "（0=已领悟 1=未领悟，共 " + u.HiddenLen + " 段）";
+                for (int i = 0; i < bits.Length; i++) sb.Append(bits[i] == 0 ? '0' : '1');
+                return "隐藏技：" + sb + "（0=已领悟 1=未领悟，共 " + hidN + " 段）";
             }
         }
 
-        /// <summary>能否解锁隐藏技（要有标志块 + HUMAN.HUM 里该职业确实有隐藏技）。</summary>
+        /// <summary>能否解锁隐藏技（HUMAN 有隐藏技，且当前还有未领悟标志）。</summary>
         public bool CanUnlockHidden
         {
             get
             {
                 if (!_hasSave || SelectedUnit == null || _human == null) return false;
                 ShUnit u = SelectedUnit;
-                if (u.Id > 17 || u.HiddenLen <= 0) return false;
-                try { return _human.SkillHiddenCount(u.Id) > 0; }
+                if (u.Id > 17) return false;
+                try { if (_human.SkillHiddenCount(u.Id) <= 0) return false; }
                 catch (Exception) { return false; }
+                byte[] bits;
+                if (!_save.TryGetHiddenSkillFlags(SelectedRow.UnitIndex, _human, out bits)) return false;
+                for (int i = 0; i < bits.Length; i++) { if (bits[i] != 0) return true; }
+                return false;
             }
         }
 
@@ -430,15 +441,16 @@ namespace ShuiHuEdit.App.ViewModels
             for (int i = 0; i < _save.Units.Count; i++)
             {
                 ShUnit u = _save.Units[i];
+                byte[] hiddenBits = null;
+                if (_human != null) _save.TryGetHiddenSkillFlags(i, _human, out hiddenBits);
                 _snaps.Add(new UnitSnap
                 {
                     Anchor = u.Anchor,
                     Id = u.Id,
                     Team = u.Team,
-                    HiddenLen = u.HiddenLen,
                     F = (int[])u.F.Clone(),
                     Slots = (byte[])u.Slots.Clone(),
-                    Hidden = (byte[])u.Hidden.Clone()
+                    HiddenBits = hiddenBits
                 });
             }
         }
@@ -865,14 +877,25 @@ namespace ShuiHuEdit.App.ViewModels
             catch (Exception) { hidN = 0; }
             if (hidN <= 0) { error = "该职业的技能表里没有隐藏技（HUMAN.HUM 记录 " + u.Id + "）"; return false; }
 
-            int n = _save.UnlockHidden(SelectedRow.UnitIndex, hidN);
-            if (n <= 0) { error = "未找到隐藏技标志块（该角色可能还没学过隐藏技，或标志块不在已知位置）"; return false; }
+            byte[] bits;
+            if (!_save.TryGetHiddenSkillFlags(SelectedRow.UnitIndex, _human, out bits))
+            {
+                error = "读不到该角色的技能标志（存档记录与职业技能表不匹配）";
+                return false;
+            }
+            bool any = false;
+            for (int i = 0; i < bits.Length; i++) { if (bits[i] != 0) { any = true; break; } }
+            if (!any) { error = "该角色的隐藏技已经全部领悟，无需解锁"; return false; }
+
+            int n = _save.UnlockHidden(SelectedRow.UnitIndex, _human);
+            if (n <= 0) { error = "未找到可清零的隐藏技标志（存档记录与职业技能表不匹配）"; return false; }
 
             RescanHidden(u);
             SelectedRow.Refresh();
             RecomputeDirty();
             NotifyAll();
-            message = "已解锁 " + SelectedRow.NameAndId + " 的隐藏技：清零 " + n + " 格（该职业隐藏技共 " + hidN + " 段）";
+            message = "已解锁 " + SelectedRow.NameAndId + " 的隐藏技：清零 " + n +
+                      " 个技能标志（该职业隐藏技共 " + hidN + " 段）";
             return true;
         }
 
@@ -1024,10 +1047,12 @@ namespace ShuiHuEdit.App.ViewModels
                     }
                 }
 
-                if (!HiddenEquals(sn, u))
+                byte[] currentHiddenBits = null;
+                if (_human != null) _save.TryGetHiddenSkillFlags(i, _human, out currentHiddenBits);
+                if (!BytesEqual(sn.HiddenBits, currentHiddenBits))
                 {
-                    _changeLines.Add(who + " 隐藏技标志 " + HiddenTextOf(sn.Hidden, sn.HiddenLen) +
-                                     " → " + HiddenTextOf(u.Hidden, u.HiddenLen));
+                    _changeLines.Add(who + " 隐藏技 " + HiddenBitsText(sn.HiddenBits) +
+                                     " → " + HiddenBitsText(currentHiddenBits));
                 }
             }
         }
@@ -1053,25 +1078,16 @@ namespace ShuiHuEdit.App.ViewModels
             return level + (string.IsNullOrEmpty(nm) ? "（空槽）" : "(" + nm + ")");
         }
 
-        private static bool HiddenEquals(UnitSnap sn, ShUnit u)
+        private static string HiddenBitsText(byte[] bits)
         {
-            if (sn.HiddenLen != u.HiddenLen) return false;
-            for (int i = 0; i < sn.HiddenLen; i++)
-            {
-                if (sn.Hidden[i] != u.Hidden[i]) return false;
-            }
-            return true;
-        }
-
-        private static string HiddenTextOf(byte[] hidden, int len)
-        {
-            if (hidden == null || len <= 0) return "（无标志块）";
+            if (bits == null) return "（无隐藏技数据）";
+            if (bits.Length == 0) return "（无隐藏技）";
             bool any = false;
             var sb = new System.Text.StringBuilder();
-            for (int i = 0; i < len; i++)
+            for (int i = 0; i < bits.Length; i++)
             {
-                if (hidden[i] != 0) any = true;
-                sb.Append(hidden[i] == 0 ? '0' : '1');
+                if (bits[i] != 0) any = true;
+                sb.Append(bits[i] == 0 ? '0' : '1');
             }
             return any ? sb.ToString() : "全解锁";
         }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using ShuiHuEdit.App.Services;
@@ -37,6 +38,8 @@ namespace ShuiHuEdit.App.Views.Human
         public int Stage1EffectId { get; private set; }
         /// <summary>有效阶段 2 特效号（1 基；0 = 该阶段不追加）。</summary>
         public int Stage2EffectId { get; private set; }
+        /// <summary>按 1 基特效号索引的命中帧表（原版 + 当前拓展包）；未知/不可达为 -1。</summary>
+        public int[] EffectHits { get; private set; }
         public List<SkillOverlayShapeCell> ShapeCells { get; private set; }
         public string Title { get; private set; }
         public string Info { get; private set; }
@@ -166,6 +169,29 @@ namespace ShuiHuEdit.App.Views.Human
                     else if (ShEffect.Open(effPath, out eff) != 0) eff = null; // 特效库缺失：仍可预览人物动作
                 }
 
+                int[] effectHits = EffectHitTable.CreateEmpty();
+                string hitNote = null;
+                string gameRoot = null;
+                try
+                {
+                    gameRoot = Path.GetDirectoryName(Path.GetFullPath(
+                        dataDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)));
+                }
+                catch (ArgumentException) { }
+                catch (NotSupportedException) { }
+                string gameExe = string.IsNullOrEmpty(gameRoot)
+                    ? null : Path.Combine(gameRoot, "ShuiHu.exe");
+                if (!string.IsNullOrEmpty(gameExe) && File.Exists(gameExe))
+                {
+                    try { effectHits = EffectHitTable.LoadOriginal(gameExe); }
+                    catch (Exception ex) { hitNote = "原版命中表读取失败：" + ex.Message; }
+                }
+                else
+                {
+                    hitNote = "找不到 ShuiHu.exe，无法读取原版特效命中表。";
+                }
+                EffectHitTable.ApplyExtensionPack(effectHits, workspace.ExtensionPack);
+
                 string title = "技能释放预览 — " + skillName +
                                (def != null && def.HasOverrides ? "（含拓展有效值）" : string.Empty);
 
@@ -193,13 +219,17 @@ namespace ShuiHuEdit.App.Views.Human
                       .Append(" · 射程 ").Append(baseReach);
                 }
                 sb.Append("\r\n阶段特效：阶段 1=").Append(stage1)
-                  .Append(" · 阶段 2=").Append(stage2);
+                  .Append(FormatHitNote(stage1, effectHits))
+                  .Append(" · 阶段 2=").Append(stage2)
+                  .Append(FormatHitNote(stage2, effectHits));
                 if (stage1 != baseStage1 || stage2 != baseStage2)
                 {
                     sb.Append("（基础值 ").Append(baseStage1).Append('/').Append(baseStage2)
                       .Append("）");
                 }
-                sb.Append("；当前预览只演示主特效与逐段 fx，不播放阶段 1/2 追加链。");
+                sb.Append("；预览按各特效自身命中帧模拟阶段 0→1→2 链，阶段 2 需要当前格有合法目标（预览控件中可假定有/无）；能生成阶段 2 时最终结算只在阶段 2，否则在前一阶段命中处收尾；真实伤害与音效仍未模拟。");
+                if (hitNote != null)
+                    sb.Append("\r\n命中表：" + hitNote);
                 if (hasSegmentFx)
                 {
                     sb.Append("\r\n逐段 fx：");
@@ -242,6 +272,7 @@ namespace ShuiHuEdit.App.Views.Human
                     SegmentEffectIds = segmentEffectIds,
                     Stage1EffectId = stage1,
                     Stage2EffectId = stage2,
+                    EffectHits = effectHits,
                     ShapeCells = shapeCells,
                     Title = title,
                     Info = sb.ToString()
@@ -269,7 +300,7 @@ namespace ShuiHuEdit.App.Views.Human
         {
             var control = new SkillPlayPreviewControl(Pal, Man, Effect, ClassIndex, ActionCode,
                 ActionGroup, EffectIndex, Reach, MinReach, Aoe, Category, Title, Info,
-                SegmentEffectIds, ShapeCells);
+                SegmentEffectIds, ShapeCells, Stage1EffectId, Stage2EffectId, EffectHits);
             control.ShowHeader = showHeader;
             return control;
         }
@@ -279,7 +310,15 @@ namespace ShuiHuEdit.App.Views.Human
         {
             return new SkillPlayPreviewWindow(Pal, Man, Effect, ClassIndex, ActionCode,
                 ActionGroup, EffectIndex, Reach, MinReach, Aoe, Category, Title, Info,
-                SegmentEffectIds, ShapeCells);
+                SegmentEffectIds, ShapeCells, Stage1EffectId, Stage2EffectId, EffectHits);
+        }
+
+        private static string FormatHitNote(int effectId, int[] hits)
+        {
+            if (effectId <= 0 || hits == null || effectId >= hits.Length) return string.Empty;
+            int hit = hits[effectId];
+            if (hit == EffectHitTable.Unknown) return "（hit 未知）";
+            return "（hit " + hit.ToString(CultureInfo.InvariantCulture) + "）";
         }
 
         public void Dispose()

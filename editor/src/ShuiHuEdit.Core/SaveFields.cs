@@ -72,6 +72,13 @@ namespace ShuiHuEdit.Core
         /// <summary>隐藏技标志块最多回溯的字节数。对应旧 <c>SH_HIDDEN_MAX</c>。</summary>
         public const int HiddenMax = 8;
 
+        /// <summary>
+        /// 存档记录里「技能标志数组」相对锚点的起点（锚点 +231）。数组长度 = 该职业技能条数
+        /// （HUMAN.HUM 记录 +0x2D）；0=可用/已领悟，1=未领悟。隐藏技是其中 HUMAN 隐藏标志为 1
+        /// 的那些下标，不一定在数组末尾（如楊志职业 14：7 条技能中下标 1..3 为隐藏技）。
+        /// </summary>
+        public const int SkillFlagsRel = 231;
+
         /// <summary>槽区相对锚点的偏移。对应旧 <c>SH_SLOT_BASE</c>（报告 §4.28：锚点 +102 起 7 个 10 B 槽）。</summary>
         public const int SlotBase = 102;
 

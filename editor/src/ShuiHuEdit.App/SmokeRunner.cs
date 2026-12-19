@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -11,6 +12,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using ShuiHuEdit.App.Infrastructure;
+using ShuiHuEdit.App.Services;
 using ShuiHuEdit.App.ViewModels;
 using ShuiHuEdit.App.Views;
 using ShuiHuEdit.App.Views.Human;
@@ -448,6 +450,90 @@ namespace ShuiHuEdit.App
                                                   " 第1段 fx " + seg0Effect + " 切段后 fx " + seg1Effect +
                                                   " 帧 " + seg1Frames + " 形状覆盖 " + customFootprint +
                                                   " 格 → " + opath);
+                                }
+
+                                // 阶段链预览：挑一个阶段 2 可解码的三阶段/两阶段技能，
+                                // 验证阶段帧加载、假设目标切换与结算帧。
+                                string gameExe = Path.Combine(gameDir3, "ShuiHu.exe");
+                                if (eff2 != null && hum != null && File.Exists(gameExe))
+                                {
+                                    int sc = -1, ss = -1, sse = 0, sst1 = 0, sst2 = 0;
+                                    for (int pass = 0; pass < 2 && sc < 0; pass++)
+                                    {
+                                        for (int c = 0; c < hum.Count && sc < 0; c++)
+                                        {
+                                            int sn = hum.SkillCount(c);
+                                            for (int i = 0; i < sn; i++)
+                                            {
+                                                int se0 = hum.SkillAoe(c, i);
+                                                int st1 = hum.SkillStage1Effect(c, i);
+                                                int st2 = hum.SkillStage2Effect(c, i);
+                                                if (se0 <= 0 || st2 <= 0) continue;
+                                                if (pass == 0 && (st1 <= 0 || st2 <= 0)) continue;
+                                                if (se0 - 1 >= eff2.Nb || eff2.FrameCount(se0 - 1) <= 0) continue;
+                                                if (st1 > 0 && (st1 - 1 >= eff2.Nb || eff2.FrameCount(st1 - 1) <= 0)) continue;
+                                                if (st2 - 1 >= eff2.Nb || eff2.FrameCount(st2 - 1) <= 0) continue;
+                                                sc = c; ss = i; sse = se0; sst1 = st1; sst2 = st2;
+                                                break;
+                                            }
+                                        }
+                                    }
+
+                                    if (sc < 0)
+                                    {
+                                        sb.AppendLine("stage chain SKIP : HUMAN.HUM 没有阶段 2 帧可解码的技能");
+                                    }
+                                    else
+                                    {
+                                        int[] sHits = EffectHitTable.LoadOriginal(gameExe);
+                                        var sw = new Views.Dialogs.SkillPlayPreviewWindow(
+                                            pal2, man2, eff2, sc, 0, hum.SkillAction(sc, ss),
+                                            sse - 1, hum.SkillReach(sc, ss), hum.SkillMinReach(sc, ss),
+                                            hum.SkillRange(sc, ss), hum.SkillCat(sc, ss),
+                                            "smoke — 阶段链预览",
+                                            "smoke：职业 " + sc + " 技能 #" + ss +
+                                            " fx " + sse + " / fx2 " + sst1 + " / fx3 " + sst2,
+                                            null, null, sst1, sst2, sHits);
+                                        sw.WindowStartupLocation = WindowStartupLocation.Manual;
+                                        sw.Left = -20000;
+                                        sw.Top = -20000;
+                                        sw.ShowInTaskbar = false;
+                                        sw.Show();
+                                        Pump();
+                                        sw.UpdateLayout();
+
+                                        int sBefore = sw.StageChainStepCount;
+                                        int sStage2Frames = sw.Stage2FrameCount;
+                                        int sSettlement = sw.StageSettlementFrame;
+                                        sw.SetStageTargetAssumed(false);
+                                        Pump();
+                                        int sAfter = sw.StageChainStepCount;
+                                        int sNoTargetSettlement = sw.StageSettlementFrame;
+                                        string sSummary = sw.StageChainSummary;
+                                        sw.Close();
+
+                                        if (sStage2Frames <= 0) throw new InvalidOperationException(
+                                            "阶段链预览：阶段 2 帧数为 " + sStage2Frames);
+                                        if (sBefore <= sAfter) throw new InvalidOperationException(
+                                            "阶段链预览：假定无目标后仍保留阶段 2 步骤（" +
+                                            sBefore + " → " + sAfter + "）");
+                                        if (sSettlement < 0) throw new InvalidOperationException(
+                                            "阶段链预览：假定有目标时没有结算帧");
+                                        if (string.IsNullOrEmpty(sSummary) ||
+                                            sSummary.IndexOf("假定无合法目标", StringComparison.Ordinal) < 0)
+                                            throw new InvalidOperationException(
+                                                "阶段链预览：目标假设提示未更新：" + sSummary);
+                                        sb.AppendLine("stage chain OK : 职业 " + sc + " 技能 #" + ss +
+                                                      " 阶段 fx " + sse + "/" + sst1 + "/" + sst2 +
+                                                      " 阶段2帧 " + sStage2Frames +
+                                                      " 步骤 " + sBefore + "→" + sAfter +
+                                                      " 结算帧+" + sSettlement + "→+" + sNoTargetSettlement +
+                                                      " · " + sSummary);
+                                    }
+                                }
+                                else
+                                {
+                                    sb.AppendLine("stage chain SKIP : 缺 ShuiHu.exe / HUMAN.HUM / EFFECT.LIB");
                                 }
                             }
                             finally
@@ -1543,6 +1629,68 @@ namespace ShuiHuEdit.App
                                               " 格 / 模型 " + extendVm.ShapeCellCount +
                                               " / 网格选中 " + selectedShape +
                                               " → " + ePath);
+                                Button pngImportButton =
+                                    skillPanel.OverlayControl.FindName("BtnImportPng") as Button;
+                                Button packManagerButton =
+                                    skillPanel.OverlayControl.FindName("BtnManageEffects") as Button;
+                                if (pngImportButton == null || packManagerButton == null)
+                                    throw new InvalidOperationException(
+                                        "找不到拓展页 PNG 序列导入 / 特效包管理按钮");
+                                if (extendVm.CanImportEffect && !pngImportButton.IsEnabled)
+                                    throw new InvalidOperationException("PNG 序列导入按钮未启用");
+                                if (extendVm.CanManageEffectPack && !packManagerButton.IsEnabled)
+                                    throw new InvalidOperationException("特效包管理按钮未启用");
+
+                                Views.Dialogs.PngSequenceImportWindow pngOptions = null;
+                                try
+                                {
+                                    string pngDir = Path.GetDirectoryName(outPath) ?? ".";
+                                    pngOptions = new Views.Dialogs.PngSequenceImportWindow(pngDir,
+                                        "Smoke Frames");
+                                    pngOptions.WindowStartupLocation = WindowStartupLocation.Manual;
+                                    pngOptions.Left = -20000;
+                                    pngOptions.Top = -20000;
+                                    pngOptions.ShowInTaskbar = false;
+                                    pngOptions.Show();
+                                    Pump();
+                                    ComboBox anchor = pngOptions.FindName("CmbAnchor") as ComboBox;
+                                    TextBox hitBox = pngOptions.FindName("TxtHit") as TextBox;
+                                    if (anchor == null || anchor.Items.Count != 3 || hitBox == null)
+                                        throw new InvalidOperationException("PNG 序列导入窗口字段不完整");
+                                    CheckWheelRange(hitBox, -32768, 32767, "PNG 序列命中帧");
+                                }
+                                finally
+                                {
+                                    if (pngOptions != null) pngOptions.Close();
+                                }
+
+                                Views.Dialogs.EffectPackManagerWindow packManager = null;
+                                try
+                                {
+                                    packManager = new Views.Dialogs.EffectPackManagerWindow(
+                                        baseVm.OverlayWorkspace);
+                                    packManager.WindowStartupLocation = WindowStartupLocation.Manual;
+                                    packManager.Left = -20000;
+                                    packManager.Top = -20000;
+                                    packManager.ShowInTaskbar = false;
+                                    packManager.Show();
+                                    Pump();
+                                    ListBox effectList =
+                                        packManager.FindName("LstEffects") as ListBox;
+                                    if (effectList == null)
+                                        throw new InvalidOperationException("特效包管理窗口缺少列表");
+                                    int expected = baseVm.OverlayWorkspace.ExtensionPack != null
+                                        ? baseVm.OverlayWorkspace.ExtensionPack.Effects.Count : 0;
+                                    if (effectList.Items.Count != expected)
+                                        throw new InvalidOperationException(
+                                            "特效包管理列表数量不符：" + effectList.Items.Count +
+                                            " / " + expected);
+                                }
+                                finally
+                                {
+                                    if (packManager != null) packManager.Close();
+                                }
+                                sb.AppendLine("pack mgmt dialogs OK : PNG 序列参数窗（3 种锚点、hit i16 范围）与特效包管理窗口可构造");
                                 Button overlayPreviewButton =
                                     skillPanel.FindName("BtnOverlayEffectPreview") as Button;
                                 if (overlayPreviewButton == null)
@@ -1905,6 +2053,25 @@ namespace ShuiHuEdit.App
                 {
                     errors.Add("关卡页数值滚轮自检失败：" + mwex);
                 }
+
+                // 拓展特效包工作区集成：在临时游戏目录里验证删除/改编号时
+                // logic-skills 引用重映射、自动保存与重读，不写真实 bin/effects-ext。
+                try
+                {
+                    if (vm.HasGameDirectory)
+                    {
+                        SmokeEffectPackWorkspace(vm.GameDirectory,
+                            Path.GetDirectoryName(outPath) ?? ".", sb);
+                    }
+                    else
+                    {
+                        sb.AppendLine("pack workspace SKIP : 未选择游戏目录");
+                    }
+                }
+                catch (Exception pwex)
+                {
+                    errors.Add("拓展特效包工作区集成失败：" + pwex);
+                }
             }
             catch (Exception ex)
             {
@@ -2067,6 +2234,211 @@ namespace ShuiHuEdit.App
                 throw new InvalidOperationException(
                     "数值输入框范围不符：" + label + "（实际 " + min + ".." + max +
                     "，预期 " + expectedMin + ".." + expectedMax + "）");
+        }
+
+        /// <summary>
+        /// 在临时游戏目录里跑一遍工作区级的拓展包管理：移动/删除后自动重映射并保存
+        /// logic-skills，不触碰真实 bin\effects-ext 或原版资源。
+        /// </summary>
+        private static void SmokeEffectPackWorkspace(string gameDirectory, string outDirectory,
+                                                     StringBuilder sb)
+        {
+            var sourceDir = new GameDirectoryService();
+            if (!sourceDir.SetDirectory(gameDirectory))
+            {
+                sb.AppendLine("pack workspace SKIP : 游戏目录无效");
+                return;
+            }
+            string effectPath = Path.Combine(sourceDir.DataDirectory, "EFFECT.LIB");
+            string manPath = Path.Combine(sourceDir.DataDirectory, "MAN.LIB");
+            string palettePath = Path.Combine(sourceDir.DataDirectory, "DEFAULT.PAL");
+            string sourceBin = sourceDir.LogicDirectory;
+            string sourcePackDir = string.IsNullOrEmpty(sourceBin)
+                ? null : Path.Combine(sourceBin, EffectExtensionPack.DirectoryName);
+            if (string.IsNullOrEmpty(sourcePackDir) || !Directory.Exists(sourcePackDir) ||
+                !File.Exists(effectPath) || !File.Exists(manPath))
+            {
+                sb.AppendLine("pack workspace SKIP : 缺实际拓展包或原版资源");
+                return;
+            }
+
+            EffectExtensionPack sourcePack = EffectExtensionPack.Load(sourcePackDir);
+            if (sourcePack.Effects.Count == 0 || sourcePack.Effects[0].Frames.Count == 0)
+            {
+                sb.AppendLine("pack workspace SKIP : 实际拓展包没有可用特效");
+                return;
+            }
+            ExtensionEffect sourceEffect = sourcePack.Effects[0];
+            int originalCount;
+            ShEffect original = null;
+            try
+            {
+                if (ShEffect.Open(effectPath, out original) != 0 || original == null)
+                {
+                    sb.AppendLine("pack workspace SKIP : EFFECT.LIB 打不开");
+                    return;
+                }
+                originalCount = original.Nb;
+            }
+            finally
+            {
+                if (original != null) original.Close();
+            }
+            int id1 = originalCount + 1;
+            int id2 = id1 + 1;
+            if (id2 > 255)
+            {
+                sb.AppendLine("pack workspace SKIP : 拓展编号空间不足");
+                return;
+            }
+            int take = Math.Min(2, sourceEffect.Frames.Count);
+            for (int i = 0; i < take; i++)
+            {
+                string srcFrame = Path.Combine(sourcePack.DirectoryPath,
+                    sourceEffect.Frames[i].RelativePath.Replace('/', Path.DirectorySeparatorChar));
+                if (!File.Exists(srcFrame))
+                {
+                    sb.AppendLine("pack workspace SKIP : 实际拓展包帧文件缺失");
+                    return;
+                }
+            }
+
+            string root = Path.Combine(outDirectory,
+                "pack-workspace-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            string tempGame = Path.Combine(root, "game");
+            string tempData = Path.Combine(tempGame, "Data");
+            string tempBin = Path.Combine(root, "bin");
+            string tempPackDir = Path.Combine(tempBin, EffectExtensionPack.DirectoryName);
+            Directory.CreateDirectory(tempData);
+            Directory.CreateDirectory(tempPackDir);
+            File.Copy(manPath, Path.Combine(tempData, "MAN.LIB"), true);
+            File.Copy(effectPath, Path.Combine(tempData, "EFFECT.LIB"), true);
+            if (File.Exists(palettePath))
+                File.Copy(palettePath, Path.Combine(tempData, "DEFAULT.PAL"), true);
+            File.WriteAllText(Path.Combine(tempBin, "shim.ini"), "[shim]\r\n",
+                new UTF8Encoding(false));
+
+            var tempPack = new EffectExtensionPack();
+            for (int n = 0; n < 2; n++)
+            {
+                int id = n == 0 ? id1 : id2;
+                var effect = new ExtensionEffect
+                {
+                    EffectId = id,
+                    Hit = sourceEffect.Hit,
+                    Name = n == 0 ? "SmokeA" : "SmokeB"
+                };
+                for (int fi = 0; fi < take; fi++)
+                {
+                    ExtensionEffectFrame src = sourceEffect.Frames[fi];
+                    string rel = "frames/" + id.ToString(CultureInfo.InvariantCulture) +
+                                 "/frame_" + fi.ToString("D2", CultureInfo.InvariantCulture) + ".idx";
+                    effect.Frames.Add(new ExtensionEffectFrame
+                    {
+                        Index = fi,
+                        Width = src.Width,
+                        Height = src.Height,
+                        AnchorX = src.AnchorX,
+                        AnchorY = src.AnchorY,
+                        RelativePath = rel
+                    });
+                    string dest = Path.Combine(tempPackDir,
+                        rel.Replace('/', Path.DirectorySeparatorChar));
+                    Directory.CreateDirectory(Path.GetDirectoryName(dest));
+                    File.Copy(Path.Combine(sourcePack.DirectoryPath,
+                        src.RelativePath.Replace('/', Path.DirectorySeparatorChar)), dest, true);
+                }
+                if (!string.IsNullOrEmpty(sourceEffect.SoundRelativePath))
+                {
+                    string srcSound = Path.Combine(sourcePack.DirectoryPath,
+                        sourceEffect.SoundRelativePath.Replace('/', Path.DirectorySeparatorChar));
+                    if (!File.Exists(srcSound))
+                    {
+                        sb.AppendLine("pack workspace SKIP : 实际拓展包音效文件缺失");
+                        return;
+                    }
+                    string ext = Path.GetExtension(sourceEffect.SoundRelativePath);
+                    if (string.IsNullOrEmpty(ext)) ext = ".wav";
+                    string soundRel = "sound/" + id.ToString(CultureInfo.InvariantCulture) + ext;
+                    string destSound = Path.Combine(tempPackDir,
+                        soundRel.Replace('/', Path.DirectorySeparatorChar));
+                    Directory.CreateDirectory(Path.GetDirectoryName(destSound));
+                    File.Copy(srcSound, destSound, true);
+                    effect.SoundRelativePath = soundRel;
+                }
+                tempPack.Effects.Add(effect);
+            }
+            tempPack.Save(tempPackDir);
+
+            string logicPath = Path.Combine(tempBin, "logic-skills.txt");
+            string logicText =
+                "# smoke effect pack workspace\r\n" +
+                "skill 1 1 effect=" + id1 + " fx2=" + id2 + " fx3=" + id1 + "\r\n" +
+                "seg 1 1 0 frame=5 fx=" + id2 + "\r\n";
+            File.WriteAllText(logicPath, logicText, new UTF8Encoding(false));
+
+            var dir = new GameDirectoryService();
+            if (!dir.SetDirectory(tempGame))
+                throw new InvalidOperationException("临时游戏目录无法识别");
+            if (!string.Equals(dir.LogicDirectory, tempBin, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("临时逻辑层目录未指向测试 bin：" + dir.LogicDirectory);
+            var ctx = new PageContext(dir, null, null, null);
+            var workspace = new SkillOverlayWorkspace(ctx);
+            if (workspace.ExtensionPack == null || workspace.Inventory == null)
+                throw new InvalidOperationException("临时工作区无法读取拓展包或资源清单：" +
+                    workspace.ExtensionPackError + " / " + workspace.InventoryError);
+            SkillOverlayDefinition def = workspace.Document.Find(1, 1);
+            if (def == null || def.Effect != id1 || def.Stage1Effect != id2 ||
+                def.Stage2Effect != id1 || def.Segments[0].Fx != id2)
+                throw new InvalidOperationException("临时工作区初始 logic-skills 引用未按预期读入");
+
+            int changed, cleared;
+            bool saved;
+            ExtensionEffectRenumberResult moved =
+                workspace.MoveExtensionEffect(id1, 1, out changed, out cleared, out saved);
+            if (moved.ResultEffectId != id2 || changed != 4 || cleared != 0 || !saved)
+                throw new InvalidOperationException(
+                    "工作区移动编号后引用重映射不符：result=" + moved.ResultEffectId +
+                    " changed=" + changed + " cleared=" + cleared + " saved=" + saved);
+            def = workspace.Document.Find(1, 1);
+            if (def == null || def.Effect != id2 || def.Stage1Effect != id1 ||
+                def.Stage2Effect != id2 || def.Segments[0].Fx != id1)
+                throw new InvalidOperationException("工作区移动编号后 logic-skills 语义未保持");
+            if (workspace.ExtensionPack.Effects.Count != 2 ||
+                workspace.ExtensionPack.Effects[0].Name != "SmokeB" ||
+                workspace.ExtensionPack.Effects[1].Name != "SmokeA")
+                throw new InvalidOperationException("工作区移动编号后包内顺序不符");
+            string afterMove = File.ReadAllText(logicPath, Encoding.UTF8);
+            if (afterMove.IndexOf("effect=" + id2, StringComparison.Ordinal) < 0 ||
+                afterMove.IndexOf("fx2=" + id1, StringComparison.Ordinal) < 0 ||
+                afterMove.IndexOf("fx3=" + id2, StringComparison.Ordinal) < 0 ||
+                afterMove.IndexOf("fx=" + id1, StringComparison.Ordinal) < 0)
+                throw new InvalidOperationException("工作区移动编号后未把引用写回 logic-skills");
+
+            ExtensionEffectRenumberResult removed =
+                workspace.DeleteExtensionEffect(id1, out changed, out cleared, out saved);
+            if (removed.ResultEffectId != 0 || changed != 4 || cleared != 2 || !saved)
+                throw new InvalidOperationException(
+                    "工作区删除特效后引用处理不符：changed=" + changed +
+                    " cleared=" + cleared + " saved=" + saved);
+            def = workspace.Document.Find(1, 1);
+            if (def == null || def.Effect != id1 || def.Stage1Effect != null ||
+                def.Stage2Effect != id1 || def.Segments[0].Fx != null)
+                throw new InvalidOperationException("工作区删除特效后 logic-skills 引用未清除/重映射");
+            if (workspace.ExtensionPack.Effects.Count != 1 ||
+                workspace.ExtensionPack.Effects[0].EffectId != id1 ||
+                workspace.ExtensionPack.Effects[0].Name != "SmokeA")
+                throw new InvalidOperationException("工作区删除特效后包内容不符");
+            if (workspace.IsDirty)
+                throw new InvalidOperationException("工作区自动保存后文档仍标脏");
+
+            workspace.RenameExtensionEffect(id1, "Smoke Renamed");
+            if (workspace.ExtensionPack.Effects.Count != 1 ||
+                workspace.ExtensionPack.Effects[0].Name != "Smoke_Renamed")
+                throw new InvalidOperationException("工作区重命名未写回拓展包");
+            sb.AppendLine("pack workspace OK : 临时包 effect " + id1 + "/" + id2 +
+                          "；移动后引用重映射 4 处，删除后清除 2 处并自动保存；最终名称 Smoke_Renamed → " +
+                          logicPath);
         }
 
         private static string GetArg(string[] args, string name)

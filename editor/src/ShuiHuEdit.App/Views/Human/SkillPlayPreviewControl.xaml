@@ -68,10 +68,16 @@
                               SelectionChanged="OnSegmentChanged"
                               ToolTip="逐段 fx 预览：切换要查看的技能段" />
                 </StackPanel>
+                <CheckBox x:Name="ChkStageTarget" Content="假定命中格有合法目标"
+                          Margin="16,0,0,0" VerticalAlignment="Center" Visibility="Collapsed"
+                          ToolTip="阶段 1/0 跳到阶段 2 需要当前格有合法目标。编辑器预览没有战场单位，用这个开关假定有/无目标；只影响预览。" />
             </WrapPanel>
             <TextBlock x:Name="TxtFrame" Style="{StaticResource Text.Dim}"
                        HorizontalAlignment="Left" VerticalAlignment="Center" FontSize="11"
                        TextTrimming="CharacterEllipsis" Margin="0,6,0,0" />
+            <TextBlock x:Name="TxtStage" Style="{StaticResource Text.Dim}"
+                       HorizontalAlignment="Left" VerticalAlignment="Center" FontSize="11"
+                       TextWrapping="Wrap" Margin="0,3,0,0" Visibility="Collapsed" />
         </StackPanel>
     </Grid>
 </UserControl>

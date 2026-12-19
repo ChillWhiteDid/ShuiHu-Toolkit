@@ -53,6 +53,7 @@ namespace ShuiHuEdit.Tests
             TestMainSample(t);
             TestAllSamplesRoundTrip(t);
             TestHiddenFlagMatrix(t);
+            TestSkillFlagsByClass(t);
             TestEditSemantics(t);
             TestMoveField(t);
             TestWriteSideEffects(t);
@@ -386,6 +387,73 @@ namespace ShuiHuEdit.Tests
                 int mom = p.FindUnit(18);
                 t.Check(mom >= 0 && p.Units[mom].Team == 1, "id 18（王母）队别 = 1（中立）");
             }
+        }
+
+        // ==================== 4b. 按职业技能条数读取标志（楊志回归） ====================
+
+        private static void TestSkillFlagsByClass(TestRunner t)
+        {
+            t.Section("技能标志数组");
+            string humanPath = Path.Combine(TestPaths.GameDataDir, "HUMAN.HUM");
+            if (!File.Exists(humanPath))
+            {
+                Console.WriteLine("  [SKIP] 缺 HUMAN.HUM");
+                return;
+            }
+            ShHuman human;
+            if (ShHuman.Load(humanPath, out human) != 0 || human == null)
+            {
+                t.Fail("HUMAN.HUM 读取失败");
+                return;
+            }
+
+            // 楊志（职业 14）：7 条技能，隐藏技在下标 1..3，而不是数组最后 3 条。
+            const int cls = 14;
+            const int anchor = 256;
+            int n = human.SkillCount(cls);
+            t.EqInt(7, n, "楊志技能条数 = 7");
+            t.EqInt(3, human.SkillHiddenCount(cls), "楊志隐藏技 = 3 段");
+
+            byte[] initial = new byte[n];
+            for (int i = 0; i < n; i++) initial[i] = (byte)(human.SkillHidden(cls, i) != 0 ? 1 : 0);
+            int start = anchor + SaveLayout.SkillFlagsRel;
+            ShSave s = new ShSave();
+            s.Data = new byte[1024];
+            s.Units.Add(new ShUnit { Anchor = anchor, Id = cls });
+            Array.Copy(initial, 0, s.Data, start, n);
+            s.Data[start + n] = 0x3C;
+            s.Data[start + n + 1] = 0x00;
+
+            byte[] flags;
+            t.Check(s.TryGetSkillFlags(0, human, out flags), "TryGetSkillFlags 读取楊志");
+            t.EqInt(n, flags.Length, "TryGetSkillFlags 长度 = 技能条数（不是隐藏技条数）");
+            t.EqBytes(initial, flags, "TryGetSkillFlags 内容与初始隐藏标志一致");
+            t.Check(!s.TryGetSkillFlags(99, human, out flags), "TryGetSkillFlags 越界返回 false");
+            t.Check(!s.TryGetSkillFlags(0, null, out flags), "TryGetSkillFlags 无 HUMAN 返回 false");
+
+            byte[] hidden;
+            t.Check(s.TryGetHiddenSkillFlags(0, human, out hidden), "TryGetHiddenSkillFlags 读取楊志");
+            t.EqInt(3, hidden.Length, "隐藏技标志条数 = 3");
+            t.Check(hidden[0] == 1 && hidden[1] == 1 && hidden[2] == 1, "楊志初始隐藏技 = 111（不是末尾 3 格）");
+
+            int cleared = s.UnlockHidden(0, human);
+            t.EqInt(6, cleared, "解锁从首个非 0 标志（下标 1）清到数组尾（7−1=6）");
+            t.EqInt(0, s.Data[start], "下标 0 的 0 保持不变");
+            for (int i = 1; i < n; i++) t.EqInt(0, s.Data[start + i], "下标 " + i + " 已清零");
+            t.Check(s.TryGetHiddenSkillFlags(0, human, out hidden), "解锁后可重读隐藏技标志");
+            t.EqInt(0, hidden[0] + hidden[1] + hidden[2], "楊志隐藏技全部变为已领悟");
+            t.EqInt(0, s.UnlockHidden(0, human), "再次解锁返回 0（无需改动）");
+            t.EqInt(-1, s.UnlockHidden(-1, human), "解锁下标非法返回 -1");
+            t.EqInt(0x3C, s.Data[start + n], "数组后的相邻字节不被改写");
+
+            // 职业 0（武龍）：隐藏技本来就在数组末尾，解锁语义不应回退。
+            const int wu = 0;
+            int wn = human.SkillCount(wu);
+            ShSave s2 = new ShSave();
+            s2.Data = new byte[1024];
+            s2.Units.Add(new ShUnit { Anchor = anchor, Id = wu });
+            for (int i = 0; i < wn; i++) s2.Data[start + i] = (byte)(human.SkillHidden(wu, i) != 0 ? 1 : 0);
+            t.EqInt(3, s2.UnlockHidden(0, human), "武龍从首个非 0 标志清到数组尾，共 3 格");
         }
 
         // ==================== 5. 编辑语义 ====================

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using ShuiHuEdit.Core;
@@ -17,6 +18,7 @@ namespace ShuiHuEdit.Tests
         {
             ParseAndRoundTrip(t);
             StageEffects(t);
+            RemapEffectReferences(t);
             FieldValidation(t);
             Limits(t);
             SnapshotAndReplace(t);
@@ -134,6 +136,37 @@ namespace ShuiHuEdit.Tests
             int firstHeader = twice.IndexOf(SkillOverlayDocument.GeneratedHeader, StringComparison.Ordinal);
             t.Check(firstHeader == 0 && firstHeader == twice.LastIndexOf(SkillOverlayDocument.GeneratedHeader, StringComparison.Ordinal),
                 "写读循环：版本注释不会重复累积");
+        }
+
+        private static void RemapEffectReferences(TestRunner t)
+        {
+            t.Section("remap");
+            SkillOverlayDocument doc = SkillOverlayDocument.Parse(
+                "skill 1 1 effect=61 fx2=61 fx3=62\r\n" +
+                "seg 1 1 0 frame=5 fx=62\r\n" +
+                "seg 1 1 1 fx=0\r\n" +
+                "skill 2 3 effect=63\r\n" +
+                "seg 0 0 4 fx=7\r\n");
+            var map = new Dictionary<int, int> { { 61, 0 }, { 62, 61 }, { 63, 62 } };
+            int cleared;
+            int changed = doc.RemapEffectReferences(delegate(int oldId)
+            {
+                int newId;
+                return map.TryGetValue(oldId, out newId) ? newId : oldId;
+            }, out cleared);
+
+            t.EqInt(5, changed, "特效引用映射：5 个字段变化");
+            t.EqInt(2, cleared, "特效引用映射：2 个指向已删除特效的字段被清除");
+            SkillOverlayDefinition d1 = doc.Find(1, 1);
+            SkillOverlayDefinition d2 = doc.Find(2, 3);
+            t.Check(d1 != null && d1.Effect == null, "特效引用映射：整招 effect=61 清除为继承");
+            t.Check(d1 != null && d1.Stage1Effect == null, "特效引用映射：阶段 1 fx2=61 清除为继承");
+            t.Check(d1 != null && d1.Stage2Effect == 61, "特效引用映射：阶段 2 fx3=62 改成 61");
+            t.Check(d1 != null && d1.Segments[0].Fx == 61, "特效引用映射：段 0 fx=62 改成 61");
+            t.Check(d1 != null && d1.Segments[1].Fx == 0, "特效引用映射：显式 fx=0 保持不变");
+            t.Check(d2 != null && d2.Effect == 62, "特效引用映射：整招 effect=63 改成 62");
+            SkillOverlayDefinition d0 = doc.Find(0, 0);
+            t.Check(d0 != null && d0.Segments[4].Fx == 7, "特效引用映射：未在映射里的原版特效号保持不变");
         }
 
         private static void FieldValidation(TestRunner t)

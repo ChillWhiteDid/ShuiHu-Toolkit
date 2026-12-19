@@ -148,12 +148,20 @@
                            Text="拓展特效包（只写 bin\effects-ext；原版 EFFECT.LIB / MAN.LIB 只读；游戏重启时由 hook 读取 pack.txt 并合并加载）：" />
                 <WrapPanel Orientation="Horizontal" Margin="0,6,0,0">
                     <Button Content="导入特效素材包…" Width="132" Margin="0,2,0,2"
+                             IsEnabled="{Binding CanImportEffect}"
+                             Click="OnImportEffectClick"
+                             ToolTip="选择含 manifest.json、frames_rgba 与可选 sound 的导出素材目录，追加为新的拓展特效编号" />
+                    <Button x:Name="BtnImportPng" Content="导入 PNG 序列…" Width="126" Margin="8,2,0,2"
                             IsEnabled="{Binding CanImportEffect}"
-                            Click="OnImportEffectClick"
-                            ToolTip="选择含 manifest.json、frames_rgba 与可选 sound 的导出素材目录，追加为新的拓展特效编号" />
+                            Click="OnImportPngSequenceClick"
+                            ToolTip="选择一个装满 PNG 帧的目录，按文件名自然排序，追加为新的拓展特效编号（锚点用统一规则）" />
+                    <Button x:Name="BtnManageEffects" Content="管理拓展特效…" Width="126" Margin="8,2,0,2"
+                            IsEnabled="{Binding CanManageEffectPack}"
+                            Click="OnManageEffectsClick"
+                            ToolTip="重命名、替换素材、上移/下移改编号或删除已有拓展特效；改编号会同步 logic-skills 引用" />
                 </WrapPanel>
                 <TextBlock Style="{StaticResource Text.Faint}" TextWrapping="Wrap" Margin="0,4,0,0"
-                           Text="导入时读取 manifest.json 与 frames_rgba PNG，并按 Data\DEFAULT.PAL 精确映射到 8bpp 索引（只能有不透明/全透明两种 alpha）。每次导入追加一个新特效编号，不覆盖已有素材或原版文件。" />
+                           Text="导入前会校验帧图色表并在确认框里显示帧数、命中帧、建议名称与同名冲突提示；PNG 直接导入会把名称中的空白和部分特殊字符替换为下划线，并按统一规则计算锚点。每次导入追加一个新特效编号，不覆盖已有素材或原版文件；管理窗口可重命名、替换素材、改编号与删除。" />
             </StackPanel>
         </Border>
 
@@ -163,7 +171,7 @@
                 <TextBlock Text="阶段 1/2 特效（拓展覆盖）" Style="{StaticResource Text.CardTitle}"
                            Margin="0,0,0,3" />
                 <TextBlock Style="{StaticResource Text.Faint}" TextWrapping="Wrap"
-                           Text="原版技能记录还有阶段 1（第二段）和阶段 2（最终结算）两个追加特效号，基础修改页没有入口。这里可选择继承原值、明确设为 0 关闭该阶段，或覆盖为原版/新增特效。阶段 1 由阶段 0 命中后生成，阶段 2 需阶段 1 命中且当前格有合法目标；最终结算只在阶段 2 发生。当前预览只演示主特效和逐段 fx，不模拟阶段 1/2 追加链。" />
+                           Text="原版技能记录还有阶段 1（第二段）和阶段 2（最终结算）两个追加特效号，基础修改页没有入口。这里可选择继承原值、明确设为 0 关闭该阶段，或覆盖为原版/新增特效。阶段 1 由阶段 0 命中后生成，阶段 2 需阶段 1 命中且当前格有合法目标；最终结算只在阶段 2 发生。预览会按各特效自己的命中帧模拟阶段链，阶段 2 的合法目标可在预览控件中假定；真实伤害和音效仍不模拟。" />
                 <Grid Margin="0,7,0,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="90" />

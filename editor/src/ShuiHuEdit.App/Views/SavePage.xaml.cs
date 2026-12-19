@@ -746,11 +746,12 @@ namespace ShuiHuEdit.App.Views
             }
             if (!_vm.CanUnlockHidden)
             {
-                Notify("当前角色没有可解锁的隐藏技（无标志块 / 找不到 HUMAN.HUM / NPC）");
+                Notify("当前角色没有可解锁的隐藏技（已全部领悟 / 找不到 HUMAN.HUM / NPC）");
                 return;
             }
             MessageBoxResult r = MessageBox.Show(
-                "把隐藏技标志块清零（0 = 已领悟）？\r\n该操作只改内存，之后点「写入存档」才落盘。",
+                "把该角色未领悟的隐藏技标志清零（0 = 已领悟）？\r\n" +
+                "隐藏技位置按人物技能表确定；该操作只改内存，之后点「写入存档」才落盘。",
                 "解锁隐藏技 — 确认", MessageBoxButton.YesNo, MessageBoxImage.Question);
             if (r != MessageBoxResult.Yes) return;
 

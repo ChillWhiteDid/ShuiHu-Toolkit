@@ -1,4 +1,4 @@
-﻿# ShuiHu 数值与升级（段倍率 / 升级经验 / 状态图标坐标）
+# ShuiHu 数值与升级（段倍率 / 升级经验 / 状态图标坐标）
 
 - 任务：task-22（T22 收口段倍率 / 升级经验 / 状态图标）
 - 目标：`WorkingDir\ShuiHu\ShuiHu\ShuiHu.org`（SHA-256 `f892318b…b31787`），数据 `Data\HUMAN.HUM` / `Data\MAN.LIB` / `Data\PANEL.LIB` / `Data\HEAD.LIB`
@@ -372,7 +372,7 @@ void FUN_00406990(Unit *u)
 - **属性重算是否调 `FUN_00408540`**：**是**，且升级链里只调它。
 - 学技能只是**播报**：该循环不写 `unit+0x133` 也不改技能槽；实际可用技能由构造时 HUMAN 记录 `+0x1F` 的 7 个槽决定（`[推断]`：所以「升级学到的技能」在 Battle 内不生效，需流程层另行处理 —— `[未知]`）。
 
-`skill[+0x11]` = 学习等级（u8，实测分布 1..30），`skill[+0x05]` = 初始已学标志（u8，{0:233, 1:69}）；构造时 `FUN_004047B0` 把 `skill[i]+0x05` 抄进 `unit+0x133` 的 kmalloc(`unit+0x8E`) 字节数组（`unit+0x8E` = 技能数 = HUMAN 记录 `+0x2D`）。
+`skill[+0x11]` = 学习等级（u8，实测分布 1..30），`skill[+0x05]` = 隐藏技标志（u8，{0:233, 1:69}）；构造时 `FUN_004047B0` 把 `skill[i]+0x05` 抄进 `unit+0x133` 的 kmalloc(`unit+0x8E`) 字节数组（`unit+0x8E` = 技能数 = HUMAN 记录 `+0x2D`）。
 
 ### 2.5 `FUN_00408540`（属性重算）要点
 

@@ -10,11 +10,12 @@ namespace ShuiHuEdit.Core
     /// <list type="bullet">
     ///   <item>职业技能表 = <see cref="ShHuman"/>（HUMAN.HUM，运行期解析）</item>
     ///   <item>技能名 = <see cref="NamesData.SkillName"/>（EXE 字符串表，D-T3 只嵌这一张表）</item>
-    ///   <item>隐藏技状态 = 存档里该角色的隐藏技标志块（0=已领悟 1=未领悟）</item>
+    ///   <item>隐藏技状态 = 存档里该角色的技能标志数组，筛选出 HUMAN.HUM 隐藏标志对应的格（0=已领悟 1=未领悟）</item>
     /// </list>
     ///
-    /// <para>隐藏技每职业若干段（通常 3），标志块尾部对齐：真正的格是「标记前最后 hidN 字节」，
-    /// 回溯时可能把更早的 0 也带进来，所以必须用尾部对齐（旧实现踩过的坑）。</para>
+    /// <para>技能标志数组长度为职业技能条数，隐藏技的位置由 HUMAN.HUM 每条技能的隐藏标志决定，
+    /// 不一定在数组末尾（如楊志职业 14 的隐藏技在 7 条中的下标 1..3）。调用方须传入
+    /// <see cref="ShSave.TryGetHiddenSkillFlags"/> 得到的隐藏技标志数组。</para>
     /// </summary>
     public static class SkillTree
     {
@@ -24,9 +25,10 @@ namespace ShuiHuEdit.Core
         /// <summary>
         /// 生成某角色的技能树文本。行尾用 <c>\r\n</c>（与旧 CLI 输出一致）。
         /// </summary>
-        /// <param name="u">存档里的角色（取 id / level / hidden / hiddenLen）</param>
+        /// <param name="u">存档里的角色（取 id / level）</param>
         /// <param name="human">职业技能表；为 null 时表示数据不可用（输出「没有技能数据」）</param>
-        public static string Build(ShUnit u, ShHuman human)
+        /// <param name="hiddenBits">按 HUMAN 隐藏技顺序取出的技能标志；null 表示读取失败</param>
+        public static string Build(ShUnit u, ShHuman human, byte[] hiddenBits)
         {
             if (u == null) throw new ArgumentNullException(nameof(u));
 
@@ -72,47 +74,41 @@ namespace ShuiHuEdit.Core
                 return sb.ToString();
             }
 
-            int hbase = (u.HiddenLen >= hidN) ? (u.HiddenLen - hidN) : 0;
             for (int k = 0; k < hidN; k++)
             {
                 int si = HiddenIndexOf(human, cls, k);
                 if (si < 0) continue;
                 string st;
-                if (hbase + k < u.HiddenLen)
-                    st = (u.Hidden[hbase + k] == 0) ? "已领悟" : "未领悟";
-                else if (u.HiddenLen == 0)
-                    st = "未领悟（存档无标志块）";
-                else
-                    st = "状态未知";
+                if (hiddenBits == null || k >= hiddenBits.Length) st = "状态未知";
+                else st = (hiddenBits[k] == 0) ? "已领悟" : "未领悟";
 
                 sb.Append("  Lv ").Append(Pad2(human.SkillLevel(cls, si))).Append("   ")
                   .Append(NamesData.SkillName(human.SkillSid(cls, si))).Append("    ")
                   .Append(st).Append("\r\n");
             }
 
-            sb.Append("\r\n存档标志块：");
-            if (u.HiddenLen <= 0)
+            sb.Append("\r\n隐藏技标志：");
+            if (hiddenBits == null)
             {
-                sb.Append("（无）\r\n");
-                sb.Append("  该角色在存档里没有隐藏技标志块 —— 通常是还没学过任何隐藏必杀技。\r\n");
-                sb.Append("  提示：标志块的位置目前只在武龍等少数角色上确认过，\r\n");
-                sb.Append("        其他角色若位置不同，本工具既不能显示也不能清零。\r\n");
+                sb.Append("（读取失败）\r\n");
+                sb.Append("  缺少 HUMAN.HUM，或存档记录与技能表不匹配。\r\n");
             }
             else
             {
+                int count = Math.Min(hidN, hiddenBits.Length);
                 int first = -1;
-                for (int k = hbase; k < hbase + hidN && k < u.HiddenLen; k++)
+                for (int k = 0; k < count; k++)
                 {
-                    if (u.Hidden[k] != 0 && first < 0) first = k;
+                    if (hiddenBits[k] != 0 && first < 0) first = k;
                 }
                 if (first < 0)
                 {
-                    sb.Append("全 0（全部已领悟，共 ").Append(hidN).Append(" 格）\r\n");
+                    sb.Append("全 0（全部已领悟，共 ").Append(count).Append(" 格）\r\n");
                 }
                 else
                 {
-                    for (int k = first; k < hbase + hidN && k < u.HiddenLen; k++)
-                        sb.Append(u.Hidden[k]);
+                    for (int k = first; k < count; k++)
+                        sb.Append(hiddenBits[k]);
                     sb.Append("\r\n");
                 }
                 sb.Append("  每格对应上面一段（0=已领悟 1=未领悟）。\r\n");

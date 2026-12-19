@@ -54,6 +54,8 @@ namespace ShuiHuEdit.App.Services
         public SkillResourceInventory Inventory { get { return _inventory; } }
         public EffectExtensionPack ExtensionPack { get { return _extensionPack; } }
         public string ExtensionPackError { get; private set; }
+        /// <summary>原版 EFFECT.LIB 的表B 项数（拓展编号从它 + 1 开始）；未读到时为 0。</summary>
+        public int OriginalEffectCount { get; private set; }
 
         public bool HasLogicDirectory { get { return !string.IsNullOrEmpty(LogicDirectory); } }
         public bool HasManLibrary { get { return !string.IsNullOrEmpty(ManPath) && File.Exists(ManPath); } }
@@ -140,6 +142,7 @@ namespace ShuiHuEdit.App.Services
             _extensionPack = null;
             InventoryError = null;
             ExtensionPackError = null;
+            OriginalEffectCount = 0;
             if (!HasManLibrary || !HasEffectLibrary)
             {
                 var missing = new System.Collections.Generic.List<string>();
@@ -165,6 +168,7 @@ namespace ShuiHuEdit.App.Services
                     InventoryError = "打不开 EFFECT.LIB（Core 返回 " + rc + "）";
                     return;
                 }
+                OriginalEffectCount = effect.Nb;
 
                 EffectExtensionPack pack = null;
                 if (!string.IsNullOrEmpty(ExtensionPackManifestPath) &&
@@ -292,6 +296,165 @@ namespace ShuiHuEdit.App.Services
             }
             ReloadResources();
             return result;
+        }
+
+        /// <summary>
+        /// 预检导出素材包：targetEffectId = 0 表示追加，大于 0 表示替换。
+        /// 只读取/校验，不写文件。
+        /// </summary>
+        public ExtensionEffectSourcePreview PreviewImportEffect(string sourceDirectory,
+                                                               int targetEffectId = 0)
+        {
+            string palettePath = RequireEffectPalettePath();
+            return EffectExtensionPack.InspectExportFolder(
+                ExtensionPackDirectory, sourceDirectory, OriginalEffectCount, palettePath,
+                targetEffectId);
+        }
+
+        public ExtensionEffectSourcePreview PreviewPngSequenceImport(string pngDirectory, int hit,
+                                                                   string name,
+                                                                   EffectExtensionPngAnchorMode anchorMode)
+        {
+            string palettePath = RequireEffectPalettePath();
+            return EffectExtensionPack.InspectPngSequence(
+                ExtensionPackDirectory, pngDirectory, OriginalEffectCount, palettePath,
+                hit, name, anchorMode);
+        }
+
+        public ExtensionEffectImportResult RenameExtensionEffect(int effectId, string newName)
+        {
+            RequireEffectPackDirectory();
+            ExtensionEffectImportResult result = EffectExtensionPack.RenameEffect(
+                ExtensionPackDirectory, effectId, newName, OriginalEffectCount);
+            ReloadResources();
+            return result;
+        }
+
+        public ExtensionEffectImportResult ReplaceExtensionEffect(int effectId, string sourceDirectory)
+        {
+            string palettePath = RequireEffectPalettePath();
+            ExtensionEffectImportResult result = EffectExtensionPack.ReplaceFromExportFolder(
+                ExtensionPackDirectory, effectId, sourceDirectory, OriginalEffectCount, palettePath);
+            ReloadResources();
+            return result;
+        }
+
+        public ExtensionEffectImportResult ImportPngSequence(string pngDirectory, int hit, string name,
+                                                            EffectExtensionPngAnchorMode anchorMode)
+        {
+            string palettePath = RequireEffectPalettePath();
+            ExtensionEffectImportResult result = EffectExtensionPack.ImportFromPngSequence(
+                ExtensionPackDirectory, pngDirectory, OriginalEffectCount, palettePath,
+                hit, name, anchorMode);
+            ReloadResources();
+            return result;
+        }
+
+        /// <summary>
+        /// 删除一个拓展特效，后续编号整体前移。若 logic-skills 引用了受影响编号，会先在副本上
+        /// 重映射并保存；保存失败则用包备份恢复，避免包与脚本编号不一致。
+        /// </summary>
+        public ExtensionEffectRenumberResult DeleteExtensionEffect(int effectId,
+            out int referencesChanged, out int referencesCleared, out bool logicSkillsSaved)
+        {
+            RequireEffectPackDirectory();
+            ExtensionEffectRenumberResult result = EffectExtensionPack.DeleteEffect(
+                ExtensionPackDirectory, effectId, OriginalEffectCount);
+            ApplyRenumberReferences(result, out referencesChanged, out referencesCleared,
+                out logicSkillsSaved);
+            return result;
+        }
+
+        /// <summary>移动拓展特效到新的列表位置（0 基），并同步重映射/保存 logic-skills 引用。</summary>
+        public ExtensionEffectRenumberResult MoveExtensionEffect(int effectId, int newIndex,
+            out int referencesChanged, out int referencesCleared, out bool logicSkillsSaved)
+        {
+            RequireEffectPackDirectory();
+            ExtensionEffectRenumberResult result = EffectExtensionPack.MoveEffect(
+                ExtensionPackDirectory, effectId, newIndex, OriginalEffectCount);
+            ApplyRenumberReferences(result, out referencesChanged, out referencesCleared,
+                out logicSkillsSaved);
+            return result;
+        }
+
+        private string RequireEffectPalettePath()
+        {
+            RequireEffectPackDirectory();
+            if (!HasEffectLibrary)
+                throw new InvalidOperationException("找不到 Data\\EFFECT.LIB，无法读取原版特效数量");
+            if (OriginalEffectCount <= 0)
+                throw new InvalidOperationException("尚未读取原版 EFFECT.LIB 的特效数量");
+            string palettePath = string.IsNullOrEmpty(DataDirectory)
+                ? null : Path.Combine(DataDirectory, "DEFAULT.PAL");
+            if (string.IsNullOrEmpty(palettePath) || !File.Exists(palettePath))
+                throw new InvalidOperationException("找不到 Data\\DEFAULT.PAL，无法把 PNG 颜色映射到游戏调色板");
+            return palettePath;
+        }
+
+        private void RequireEffectPackDirectory()
+        {
+            if (string.IsNullOrEmpty(ExtensionPackDirectory))
+                throw new InvalidOperationException("未找到逻辑层 bin 目录，无法写拓展特效包");
+            if (OriginalEffectCount <= 0)
+                throw new InvalidOperationException("尚未读取原版 EFFECT.LIB 的特效数量");
+        }
+
+        private void ApplyRenumberReferences(ExtensionEffectRenumberResult result,
+            out int referencesChanged, out int referencesCleared, out bool logicSkillsSaved)
+        {
+            referencesChanged = 0;
+            referencesCleared = 0;
+            logicSkillsSaved = false;
+
+            SkillOverlayDocument trial = _document.Clone();
+            int cleared;
+            int changed = trial.RemapEffectReferences(delegate(int oldId)
+            {
+                int newId;
+                return result.IdMap.TryGetValue(oldId, out newId) ? newId : oldId;
+            }, out cleared);
+            referencesCleared = cleared;
+
+            if (changed > 0)
+            {
+                if (string.IsNullOrEmpty(LogicSkillsPath))
+                    RestorePackAfterScriptFailure(result,
+                        "找不到 logic-skills.txt 的保存路径，无法同步特效引用");
+                try
+                {
+                    trial.Save(LogicSkillsPath);
+                }
+                catch (Exception ex)
+                {
+                    RestorePackAfterScriptFailure(result,
+                        "保存 logic-skills.txt 失败：" + ex.Message);
+                }
+                _document = trial;
+                _baseline = trial.Clone();
+                DocumentError = null;
+                referencesChanged = changed;
+                logicSkillsSaved = true;
+            }
+            ReloadResources();
+        }
+
+        private void RestorePackAfterScriptFailure(ExtensionEffectRenumberResult result,
+                                                   string message)
+        {
+            string restoreError = null;
+            bool restored = false;
+            if (!string.IsNullOrEmpty(result.BackupDirectory))
+            {
+                restored = EffectExtensionPack.RestorePackDirectory(
+                    ExtensionPackDirectory, result.BackupDirectory, out restoreError);
+            }
+            ReloadResources();
+            string tail = restored
+                ? "已用备份目录恢复拓展特效包。"
+                : (string.IsNullOrEmpty(result.BackupDirectory)
+                    ? "没有可用的拓展包备份目录，请手动检查拓展包。"
+                    : "恢复拓展特效包失败：" + restoreError);
+            throw new InvalidOperationException(message + "。" + tail);
         }
 
         // ---------------------------------------------------------------- 比较

@@ -388,6 +388,61 @@ namespace ShuiHuEdit.Core
         }
 
         /// <summary>
+        /// 按旧编号→新编号映射重写所有拓展特效引用（整招 effect、阶段 1/2、逐段 fx）。
+        /// 映射返回 0 表示目标特效已删除：该覆盖字段改为 null（回退为继承基础值）。
+        /// 返回被修改的字段数；<paramref name="cleared"/> 是其中被清空的数量。
+        /// 映射未包含的旧编号保持不变，显式写 0 的“无特效”字段也不参与映射。
+        /// </summary>
+        public int RemapEffectReferences(Func<int, int> map, out int cleared)
+        {
+            if (map == null) throw new ArgumentNullException("map");
+            int changed = 0;
+            cleared = 0;
+            for (int i = 0; i < _definitions.Count; i++)
+            {
+                SkillOverlayDefinition d = _definitions[i];
+                int? v = d.Effect;
+                RemapOneEffectField(ref v, map, ref changed, ref cleared);
+                d.Effect = v;
+                v = d.Stage1Effect;
+                RemapOneEffectField(ref v, map, ref changed, ref cleared);
+                d.Stage1Effect = v;
+                v = d.Stage2Effect;
+                RemapOneEffectField(ref v, map, ref changed, ref cleared);
+                d.Stage2Effect = v;
+                for (int s = 0; s < d.Segments.Length; s++)
+                {
+                    v = d.Segments[s].Fx;
+                    RemapOneEffectField(ref v, map, ref changed, ref cleared);
+                    d.Segments[s].Fx = v;
+                }
+            }
+            return changed;
+        }
+
+        private static void RemapOneEffectField(ref int? field, Func<int, int> map,
+                                                ref int changed, ref int cleared)
+        {
+            if (!field.HasValue || field.Value <= 0) return;
+            int oldValue = field.Value;
+            int newValue = map(oldValue);
+            if (newValue < 0)
+                throw new InvalidOperationException("特效编号映射不能为负数");
+            if (newValue == 0)
+            {
+                field = null;
+                cleared++;
+                changed++;
+                return;
+            }
+            if (newValue != oldValue)
+            {
+                field = newValue;
+                changed++;
+            }
+        }
+
+        /// <summary>
         /// 把另一个文档（通常是基线快照）中某个技能的整条定义替换到当前文档。
         /// 源文档无该定义时，当前文档中的同技能定义会被删除。
         /// </summary>

@@ -25,11 +25,15 @@ namespace ShuiHuEdit.App.Views.Dialogs
                                       int groupK, int effect, int reach, int minReach, int aoe, int cat,
                                       string title, string info,
                                       int[] segmentEffectIds = null,
-                                      IList<SkillOverlayShapeCell> shapeCells = null)
+                                      IList<SkillOverlayShapeCell> shapeCells = null,
+                                      int stage1EffectId = 0,
+                                      int stage2EffectId = 0,
+                                      int[] effectHits = null)
             : this()
         {
             _control = new SkillPlayPreviewControl(pal, man, eff, cls, action, groupK, effect,
-                reach, minReach, aoe, cat, title, info, segmentEffectIds, shapeCells);
+                reach, minReach, aoe, cat, title, info, segmentEffectIds, shapeCells,
+                stage1EffectId, stage2EffectId, effectHits);
             PreviewHost.Content = _control;
             Title = title ?? "技能释放预览";
         }
@@ -47,6 +51,16 @@ namespace ShuiHuEdit.App.Views.Dialogs
         public int CurrentSegment { get { return _control != null ? _control.CurrentSegment : 0; } }
         public int CurrentEffectId { get { return _control != null ? _control.CurrentEffectId : 0; } }
         public bool HasCustomShape { get { return _control != null && _control.HasCustomShape; } }
+        public int Stage1EffectId { get { return _control != null ? _control.Stage1EffectId : 0; } }
+        public int Stage1FrameCount { get { return _control != null ? _control.Stage1FrameCount : 0; } }
+        public int Stage2EffectId { get { return _control != null ? _control.Stage2EffectId : 0; } }
+        public int Stage2FrameCount { get { return _control != null ? _control.Stage2FrameCount : 0; } }
+        public bool StageTargetAssumed { get { return _control != null && _control.StageTargetAssumed; } }
+        public int StageChainStepCount { get { return _control != null ? _control.StageChainStepCount : 0; } }
+        public int StageChainEndFrame { get { return _control != null ? _control.StageChainEndFrame : 0; } }
+        public int StageSettlementFrame { get { return _control != null ? _control.StageSettlementFrame : -1; } }
+        public int StageSettlementStage { get { return _control != null ? _control.StageSettlementStage : -1; } }
+        public string StageChainSummary { get { return _control != null ? _control.StageChainSummary : string.Empty; } }
 
         public void SetTargetCell(int gx, int gy)
         {
@@ -56,6 +70,11 @@ namespace ShuiHuEdit.App.Views.Dialogs
         public void SelectPreviewSegment(int index)
         {
             if (_control != null) _control.SelectPreviewSegment(index);
+        }
+
+        public void SetStageTargetAssumed(bool assumed)
+        {
+            if (_control != null) _control.SetStageTargetAssumed(assumed);
         }
 
         private void OnCloseClick(object sender, RoutedEventArgs e)
