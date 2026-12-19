@@ -187,6 +187,8 @@ static char g_empty_level_name[1] = "";
 #define SH_SKF_HIT       (1u << 6)
 #define SH_SKF_CRIT      (1u << 7)
 #define SH_SKF_RANGE     (1u << 8)
+#define SH_SKF_EFFECT2   (1u << 9)  /* +0x18: stage-1 effect (fx2=) */
+#define SH_SKF_EFFECT3   (1u << 10) /* +0x1A: stage-2 effect (fx3=) */
 
 #define SH_SKS_FRAME     (1u << 0)
 #define SH_SKS_MULT      (1u << 1)
@@ -209,6 +211,8 @@ typedef struct {
     unsigned base_mask;
     unsigned action;
     unsigned effect;
+    unsigned effect2;
+    unsigned effect3;
     unsigned width;
     unsigned category;
     unsigned mp;
@@ -2076,6 +2080,18 @@ static int skill_apply_base_field(SH_SKILL_OVERRIDE *d, const char *key,
         d->base_mask |= SH_SKF_EFFECT;
         return 1;
     }
+    if (!_stricmp(key, "fx2") || !_stricmp(key, "effect2")) {
+        if (value < 0 || value > 255) return 0;
+        d->effect2 = (unsigned)value;
+        d->base_mask |= SH_SKF_EFFECT2;
+        return 1;
+    }
+    if (!_stricmp(key, "fx3") || !_stricmp(key, "effect3")) {
+        if (value < 0 || value > 255) return 0;
+        d->effect3 = (unsigned)value;
+        d->base_mask |= SH_SKF_EFFECT3;
+        return 1;
+    }
     if (!_stricmp(key, "width")) {
         if (value < 0 || value > 127) return 0;
         d->width = (unsigned)value;
@@ -2153,7 +2169,8 @@ static int skill_apply_seg_field(SH_SKILL_SEG_OVERRIDE *s, const char *key,
 
 /* Read bin\logic-skills.txt:
  *   skill <class> <index> [action=N] [effect=N] [width=N] [category=N]
- *                         [mp=N] [power=N] [hit=N] [crit=N] [range=N]
+ *                         [fx2=N] [fx3=N] [mp=N] [power=N] [hit=N]
+ *                         [crit=N] [range=N]
  *   seg   <class> <index> <0..4> [frame=N] [mult=N] [dir=N] [fx=N]
  * The file is parsed once at hook init.  Clones are built lazily because the
  * game's HUMAN.HUM tables are not loaded yet at init. */
@@ -3147,6 +3164,8 @@ static int build_skill_def(SH_SKILL_OVERRIDE *d, void *unit)
     memcpy(base, orig, SH_SKILL_RECORD_SIZE);
     if (d->base_mask & SH_SKF_ACTION) write_u16(base, 0x03, d->action);
     if (d->base_mask & SH_SKF_EFFECT) write_u16(base, 0x06, d->effect);
+    if (d->base_mask & SH_SKF_EFFECT2) write_u16(base, 0x18, d->effect2);
+    if (d->base_mask & SH_SKF_EFFECT3) write_u16(base, 0x1A, d->effect3);
     if (d->base_mask & SH_SKF_WIDTH) base[0x10] = (unsigned char)d->width;
     if (d->base_mask & SH_SKF_CATEGORY)
         base[0x02] = (unsigned char)d->category;
@@ -3205,8 +3224,10 @@ void *skill_lookup_override(void *unit)
         char detail[256];
         snprintf(detail, sizeof(detail),
                  "\"class_id\":%u,\"skill\":%u,\"segment\":%u,"
-                 "\"effect\":%u,\"action\":%u,\"width\":%u,\"frame\":%d",
+                 "\"effect\":%u,\"effect2\":%u,\"effect3\":%u,"
+                 "\"action\":%u,\"width\":%u,\"frame\":%d",
                  cls, index, seg, read_u16(clone, 0x06),
+                 read_u16(clone, 0x18), read_u16(clone, 0x1A),
                  read_u16(clone, 0x03), read_u8(clone, 0x10),
                  read_i16(unit, 0x08));
         log_json_event("skill_override", detail);
@@ -3354,8 +3375,10 @@ void effect_tick_override(void *obj)
             if (frame >= 60 && g_ext_effect_active) {
                 char detail[128];
                 snprintf(detail, sizeof(detail),
-                         "\"effect\":%d,\"hit\":%d,\"frame\":%d,\"cur\":%d",
-                         frame + 1, hit, cur - first, cur);
+                         "\"effect\":%d,\"hit\":%d,\"frame\":%d,"
+                         "\"cur\":%d,\"stage\":%u",
+                         frame + 1, hit, cur - first, cur,
+                         (unsigned)read_u8(obj, 0x45));
                 detail[sizeof(detail) - 1] = 0;
                 log_json_event("effect_ext_hit", detail);
             }

@@ -79,6 +79,8 @@ namespace ShuiHuEdit.Core
     /// +0x12 u16 气力消耗
     /// +0x14 s16 命中修正
     /// +0x16 u16 暴击修正
+    /// +0x18 u16 阶段1特效（1 基 EFFECT.LIB 特效号；0 = 该阶段不追加；logic-skills 键 fx2）
+    /// +0x1A u16 阶段2特效（1 基 EFFECT.LIB 特效号；0 = 该阶段不追加；logic-skills 键 fx3）
     /// +0x1C 起 5 段 × 6 B {s16 触发帧, s16 倍率%, s16 方向偏移}（原版数据只用前 4 段；
 ///                   getter/setter 的 seg 参数沿用旧 API 的 0..3）
     /// </code>
@@ -583,6 +585,26 @@ namespace ShuiHuEdit.Core
             return off < 0 ? ErrBadArg : ByteUtil.U16(_data, off + 0x06);
         }
 
+        /// <summary>
+        /// 阶段 1 特效（子项 +0x18，u16）：1 基 EFFECT.LIB 特效号，0 = 该阶段不追加。
+        /// 这是特效对象三段链的中间阶段；logic-skills 的 <c>fx2=</c> 覆盖同一字段。
+        /// </summary>
+        public int SkillStage1Effect(int cls, int i)
+        {
+            int off = SkillOff(cls, i);
+            return off < 0 ? ErrBadArg : ByteUtil.U16(_data, off + 0x18);
+        }
+
+        /// <summary>
+        /// 阶段 2 特效（子项 +0x1A，u16）：1 基 EFFECT.LIB 特效号，0 = 该阶段不追加。
+        /// 这是特效对象三段链的最终阶段；logic-skills 的 <c>fx3=</c> 覆盖同一字段。
+        /// </summary>
+        public int SkillStage2Effect(int cls, int i)
+        {
+            int off = SkillOff(cls, i);
+            return off < 0 ? ErrBadArg : ByteUtil.U16(_data, off + 0x1A);
+        }
+
         /// <summary>单体技射程（子项 +0x0D，u8）。对应旧 <c>sh_human_skill_reach</c>。</summary>
         public int SkillReach(int cls, int i)
         {
@@ -933,8 +955,8 @@ namespace ShuiHuEdit.Core
         }
 
         /// <summary>
-        /// 换读出（<paramref name="other"/>）与内存逐字段比对——只比可编辑字段，与旧 <c>sh_human_write</c>
-        /// 的校验集合一致：7 组基础/成长、基础移动、每条技能子项的全部标量字段（含 4×3 段表）。
+        /// 换读出（<paramref name="other"/>）与内存逐字段比对——7 组基础/成长、基础移动、
+        /// 每条技能子项的全部标量字段（含只读的阶段 1/2 特效与 4×3 段表）。
         /// </summary>
         private bool SameEditableValues(ShHuman other)
         {
@@ -959,6 +981,8 @@ namespace ShuiHuEdit.Core
                         || SkillCost(id, i) != other.SkillCost(id, i)
                         || SkillRange(id, i) != other.SkillRange(id, i)
                         || SkillAoe(id, i) != other.SkillAoe(id, i)
+                        || SkillStage1Effect(id, i) != other.SkillStage1Effect(id, i)
+                        || SkillStage2Effect(id, i) != other.SkillStage2Effect(id, i)
                         || SkillReach(id, i) != other.SkillReach(id, i)
                         || SkillStatus(id, i) != other.SkillStatus(id, i)
                         || SkillHit(id, i) != other.SkillHit(id, i)

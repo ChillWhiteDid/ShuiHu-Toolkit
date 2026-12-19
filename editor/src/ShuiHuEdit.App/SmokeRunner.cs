@@ -1330,12 +1330,18 @@ namespace ShuiHuEdit.App
                                     skillPanel.OverlayControl.FindName("CmbAction") as System.Windows.Controls.ComboBox;
                                 System.Windows.Controls.ComboBox cmbEffect =
                                     skillPanel.OverlayControl.FindName("CmbEffect") as System.Windows.Controls.ComboBox;
+                                System.Windows.Controls.ComboBox cmbStage1Effect =
+                                    skillPanel.OverlayControl.FindName("CmbStage1Effect") as System.Windows.Controls.ComboBox;
+                                System.Windows.Controls.ComboBox cmbStage2Effect =
+                                    skillPanel.OverlayControl.FindName("CmbStage2Effect") as System.Windows.Controls.ComboBox;
                                 if (extendVm.CanEdit && cmbAction == null &&
                                     extendVm.ActionChoices.Any(c => c.Value >= 0))
                                     throw new InvalidOperationException("找不到拓展页新增动作组下拉框");
                                 if (extendVm.CanEdit && cmbEffect == null &&
                                     extendVm.EffectChoices.Any(c => c.Value >= 0))
                                     throw new InvalidOperationException("找不到拓展页新增特效下拉框");
+                                if (extendVm.CanEdit && (cmbStage1Effect == null || cmbStage2Effect == null))
+                                    throw new InvalidOperationException("找不到拓展页阶段 1/2 特效下拉框");
                                 if (extendVm.CanEdit && cmbAction != null)
                                 {
                                     var newAction = extendVm.ActionChoices.FirstOrDefault(c => c.Value >= 0);
@@ -1408,6 +1414,64 @@ namespace ShuiHuEdit.App
                                                 extendVm.SelectedEffectChoice.Value != currentEffect)
                                                 throw new InvalidOperationException("恢复原新增特效选择失败");
                                         }
+                                    }
+                                }
+                                if (extendVm.CanEdit && cmbStage1Effect != null && cmbStage2Effect != null)
+                                {
+                                    if (!extendVm.Stage1EffectChoices.Any(c => c.Value == -1) ||
+                                        !extendVm.Stage1EffectChoices.Any(c => c.Value == 0) ||
+                                        !extendVm.Stage2EffectChoices.Any(c => c.Value == -1) ||
+                                        !extendVm.Stage2EffectChoices.Any(c => c.Value == 0))
+                                        throw new InvalidOperationException("阶段特效候选缺少继承/无特效项");
+                                    if (extendVm.SelectedStage1EffectChoice == null ||
+                                        extendVm.SelectedStage2EffectChoice == null)
+                                        throw new InvalidOperationException("阶段 1/2 特效下拉没有选中项");
+
+                                    if (extendVm.SelectedStage1EffectChoice.Value == -1)
+                                    {
+                                        var zero = extendVm.Stage1EffectChoices.FirstOrDefault(c => c.Value == 0);
+                                        cmbStage1Effect.SelectedItem = zero;
+                                        Pump();
+                                        if (extendVm.SelectedStage1EffectChoice == null ||
+                                            extendVm.SelectedStage1EffectChoice.Value != 0)
+                                            throw new InvalidOperationException("阶段 1 特效下拉选择没有提交到模型");
+                                        SkillOverlayDefinition stage1Def =
+                                            baseVm.OverlayWorkspace.Document.Find(baseVm.ClassIndex, baseVm.SelectedIndex);
+                                        if (stage1Def == null || stage1Def.Stage1Effect != 0)
+                                            throw new InvalidOperationException("阶段 1 特效选择没有写入 fx2 覆盖");
+                                        var inherit = extendVm.Stage1EffectChoices.FirstOrDefault(c => c.Value == -1);
+                                        cmbStage1Effect.SelectedItem = inherit;
+                                        Pump();
+                                        if (extendVm.SelectedStage1EffectChoice == null ||
+                                            extendVm.SelectedStage1EffectChoice.Value != -1)
+                                            throw new InvalidOperationException("阶段 1 特效切回继承没有提交到模型");
+                                        stage1Def =
+                                            baseVm.OverlayWorkspace.Document.Find(baseVm.ClassIndex, baseVm.SelectedIndex);
+                                        if (stage1Def != null && stage1Def.Stage1Effect.HasValue)
+                                            throw new InvalidOperationException("阶段 1 特效切回继承后仍保留 fx2 覆盖");
+                                    }
+                                    if (extendVm.SelectedStage2EffectChoice.Value == -1)
+                                    {
+                                        var zero = extendVm.Stage2EffectChoices.FirstOrDefault(c => c.Value == 0);
+                                        cmbStage2Effect.SelectedItem = zero;
+                                        Pump();
+                                        if (extendVm.SelectedStage2EffectChoice == null ||
+                                            extendVm.SelectedStage2EffectChoice.Value != 0)
+                                            throw new InvalidOperationException("阶段 2 特效下拉选择没有提交到模型");
+                                        SkillOverlayDefinition stage2Def =
+                                            baseVm.OverlayWorkspace.Document.Find(baseVm.ClassIndex, baseVm.SelectedIndex);
+                                        if (stage2Def == null || stage2Def.Stage2Effect != 0)
+                                            throw new InvalidOperationException("阶段 2 特效选择没有写入 fx3 覆盖");
+                                        var inherit = extendVm.Stage2EffectChoices.FirstOrDefault(c => c.Value == -1);
+                                        cmbStage2Effect.SelectedItem = inherit;
+                                        Pump();
+                                        if (extendVm.SelectedStage2EffectChoice == null ||
+                                            extendVm.SelectedStage2EffectChoice.Value != -1)
+                                            throw new InvalidOperationException("阶段 2 特效切回继承没有提交到模型");
+                                        stage2Def =
+                                            baseVm.OverlayWorkspace.Document.Find(baseVm.ClassIndex, baseVm.SelectedIndex);
+                                        if (stage2Def != null && stage2Def.Stage2Effect.HasValue)
+                                            throw new InvalidOperationException("阶段 2 特效切回继承后仍保留 fx3 覆盖");
                                     }
                                 }
                                 if (extendVm.CanEdit && !extendVm.Segments[0].IsOverridden)

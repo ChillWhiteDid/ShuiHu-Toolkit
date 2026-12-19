@@ -33,6 +33,10 @@ namespace ShuiHuEdit.App.Views.Human
         public int Aoe { get; private set; }
         public int Category { get; private set; }
         public int[] SegmentEffectIds { get; private set; }
+        /// <summary>有效阶段 1 特效号（1 基；0 = 该阶段不追加）。</summary>
+        public int Stage1EffectId { get; private set; }
+        /// <summary>有效阶段 2 特效号（1 基；0 = 该阶段不追加）。</summary>
+        public int Stage2EffectId { get; private set; }
         public List<SkillOverlayShapeCell> ShapeCells { get; private set; }
         public string Title { get; private set; }
         public string Info { get; private set; }
@@ -110,12 +114,16 @@ namespace ShuiHuEdit.App.Views.Human
                 int baseReach = human.SkillReach(classIndex, skillIndex);          // +0x0D 射程
                 int baseMinReach = human.SkillMinReach(classIndex, skillIndex);    // +0x0C 最小射程
                 int baseCat = human.SkillCat(classIndex, skillIndex);              // +0x02 类别
+                int baseStage1 = human.SkillStage1Effect(classIndex, skillIndex);  // +0x18 阶段 1
+                int baseStage2 = human.SkillStage2Effect(classIndex, skillIndex);  // +0x1A 阶段 2
 
                 int action = def != null && def.Action.HasValue ? def.Action.Value : baseAction;
                 int effect = def != null && def.Effect.HasValue ? def.Effect.Value : baseEffect;
                 int aoe = def != null && def.Width.HasValue ? def.Width.Value : baseAoe;
                 int reach = def != null && def.Range.HasValue ? def.Range.Value : baseReach;
                 int cat = def != null && def.Category.HasValue ? def.Category.Value : baseCat;
+                int stage1 = def != null && def.Stage1Effect.HasValue ? def.Stage1Effect.Value : baseStage1;
+                int stage2 = def != null && def.Stage2Effect.HasValue ? def.Stage2Effect.Value : baseStage2;
 
                 bool hasSegmentFx = false;
                 if (def != null)
@@ -184,6 +192,14 @@ namespace ShuiHuEdit.App.Views.Human
                       .Append(" · 范围半径 ").Append(baseAoe)
                       .Append(" · 射程 ").Append(baseReach);
                 }
+                sb.Append("\r\n阶段特效：阶段 1=").Append(stage1)
+                  .Append(" · 阶段 2=").Append(stage2);
+                if (stage1 != baseStage1 || stage2 != baseStage2)
+                {
+                    sb.Append("（基础值 ").Append(baseStage1).Append('/').Append(baseStage2)
+                      .Append("）");
+                }
+                sb.Append("；当前预览只演示主特效与逐段 fx，不播放阶段 1/2 追加链。");
                 if (hasSegmentFx)
                 {
                     sb.Append("\r\n逐段 fx：");
@@ -224,6 +240,8 @@ namespace ShuiHuEdit.App.Views.Human
                     Aoe = aoe,
                     Category = cat,
                     SegmentEffectIds = segmentEffectIds,
+                    Stage1EffectId = stage1,
+                    Stage2EffectId = stage2,
                     ShapeCells = shapeCells,
                     Title = title,
                     Info = sb.ToString()

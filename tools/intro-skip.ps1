@@ -27,6 +27,9 @@ public static class ShuiHuIntroSkip {
     [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref POINT p);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
     [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
     public struct RECT { public int Left, Top, Right, Bottom; }
     public struct POINT { public int X, Y; }
     const uint RDOWN = 0x0008, RUP = 0x0010, LDOWN = 0x0002, LUP = 0x0004;
@@ -53,6 +56,14 @@ public static class ShuiHuIntroSkip {
         System.Threading.Thread.Sleep(50);
         mouse_event(LUP, 0, 0, 0, IntPtr.Zero);
         return true;
+    }
+
+    // 自动化测试时把游戏窗口带到最前：新启动的游戏未必能抢到前台，真实鼠标点击会落到其它窗口。
+    public static void BringToFront(IntPtr h) {
+        Dpi();
+        ShowWindow(h, 9); // SW_RESTORE
+        SetForegroundWindow(h);
+        SetWindowPos(h, (IntPtr)(-1), 0, 0, 0, 0, 0x43); // HWND_TOPMOST, NOMOVE|NOSIZE|SHOWWINDOW
     }
 
     // 在「游戏逻辑坐标」处点一次真实左键（gx,gy 按 640x480 计；按客户区大小等比映射）
@@ -127,6 +138,7 @@ function Wait-GameTitle {
         if ($q.MainWindowHandle -ne 0) { $hwnd = $q.MainWindowHandle }
     }
     if ($hwnd -eq [IntPtr]::Zero) { return [IntPtr]::Zero }
+    [ShuiHuIntroSkip]::BringToFront($hwnd)
 
     if ($FullIntro) {
         # 不跳过：等自然片头（AVI 结束）+ 资源加载

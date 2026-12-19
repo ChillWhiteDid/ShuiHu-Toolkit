@@ -14,8 +14,9 @@ namespace ShuiHuEdit.App.ViewModels.Human
     /// 「拓展修改」页签的真实 ViewModel：读写 <see cref="SkillOverlayWorkspace"/> 的
     /// logic-skills.txt 文档（仅内存，保存由页脚按钮触发），并管理新动作/新特效资源清单。
     ///
-    /// <para>只在本页展示原版记录表达不了的东西：新动作组、整招新特效、逐段 fx、命中形状。
-    /// 旧文件里的基础字段覆盖由 Core 文档模型保留；本对象只提示它们，不静默丢弃。</para>
+    /// <para>只在本页展示原版记录表达不了或基础页不提供入口的东西：新动作组、整招新特效、
+    /// 阶段 1/2 特效覆盖、逐段 fx、命中形状。旧文件里的其它基础字段覆盖由 Core 文档模型保留；
+    /// 本对象只提示它们，不静默丢弃。</para>
     /// </summary>
     public sealed class SkillOverlayViewModel : ObservableObject
     {
@@ -31,6 +32,8 @@ namespace ShuiHuEdit.App.ViewModels.Human
         private bool _updatingChoices;
         private FieldChoice _selectedActionChoice;
         private FieldChoice _selectedEffectChoice;
+        private FieldChoice _selectedStage1EffectChoice;
+        private FieldChoice _selectedStage2EffectChoice;
         private FieldChoice _selectedSourceAction;
 
         public SkillOverlayViewModel(ShHuman human, int classIndex, int skillIndex,
@@ -50,6 +53,8 @@ namespace ShuiHuEdit.App.ViewModels.Human
 
             ActionChoices = new ObservableCollection<FieldChoice>();
             EffectChoices = new ObservableCollection<FieldChoice>();
+            Stage1EffectChoices = new ObservableCollection<FieldChoice>();
+            Stage2EffectChoices = new ObservableCollection<FieldChoice>();
             SourceActionChoices = new ObservableCollection<FieldChoice>();
             Segments = new ObservableCollection<SkillOverlaySegmentRow>();
             for (int i = 0; i < SkillOverlayDefinition.SegmentCount; i++)
@@ -71,6 +76,8 @@ namespace ShuiHuEdit.App.ViewModels.Human
 
         public ObservableCollection<FieldChoice> ActionChoices { get; private set; }
         public ObservableCollection<FieldChoice> EffectChoices { get; private set; }
+        public ObservableCollection<FieldChoice> Stage1EffectChoices { get; private set; }
+        public ObservableCollection<FieldChoice> Stage2EffectChoices { get; private set; }
         public ObservableCollection<FieldChoice> SourceActionChoices { get; private set; }
         public ObservableCollection<SkillOverlaySegmentRow> Segments { get; private set; }
 
@@ -126,6 +133,58 @@ namespace ShuiHuEdit.App.ViewModels.Human
             }
         }
 
+        public FieldChoice SelectedStage1EffectChoice
+        {
+            get { return _selectedStage1EffectChoice; }
+            set
+            {
+                if (_updatingChoices || value == null) return;
+                if (ReferenceEquals(_selectedStage1EffectChoice, value)) return;
+                int current = CurrentStage1EffectOverride;
+                if (value.Value == current)
+                {
+                    _selectedStage1EffectChoice = value;
+                    RaisePropertyChanged("SelectedStage1EffectChoice");
+                    return;
+                }
+                if (!ApplyStage1EffectOverride(value.Value))
+                {
+                    RaisePropertyChanged("SelectedStage1EffectChoice");
+                    return;
+                }
+                RefreshStageEffectChoices();
+                RefreshRows();
+                RefreshState();
+                RaiseStateChanged();
+            }
+        }
+
+        public FieldChoice SelectedStage2EffectChoice
+        {
+            get { return _selectedStage2EffectChoice; }
+            set
+            {
+                if (_updatingChoices || value == null) return;
+                if (ReferenceEquals(_selectedStage2EffectChoice, value)) return;
+                int current = CurrentStage2EffectOverride;
+                if (value.Value == current)
+                {
+                    _selectedStage2EffectChoice = value;
+                    RaisePropertyChanged("SelectedStage2EffectChoice");
+                    return;
+                }
+                if (!ApplyStage2EffectOverride(value.Value))
+                {
+                    RaisePropertyChanged("SelectedStage2EffectChoice");
+                    return;
+                }
+                RefreshStageEffectChoices();
+                RefreshRows();
+                RefreshState();
+                RaiseStateChanged();
+            }
+        }
+
         public FieldChoice SelectedSourceAction
         {
             get { return _selectedSourceAction; }
@@ -160,6 +219,16 @@ namespace ShuiHuEdit.App.ViewModels.Human
             get { return _hasSelection ? _human.SkillAoe(_cls, _skillIndex) : 0; }
         }
 
+        private int BaseStage1EffectValue
+        {
+            get { return _hasSelection ? _human.SkillStage1Effect(_cls, _skillIndex) : 0; }
+        }
+
+        private int BaseStage2EffectValue
+        {
+            get { return _hasSelection ? _human.SkillStage2Effect(_cls, _skillIndex) : 0; }
+        }
+
         private int CurrentActionOverride
         {
             get
@@ -175,6 +244,24 @@ namespace ShuiHuEdit.App.ViewModels.Human
             {
                 SkillOverlayDefinition d = Definition;
                 return d != null && d.Effect.HasValue ? d.Effect.Value : -1;
+            }
+        }
+
+        private int CurrentStage1EffectOverride
+        {
+            get
+            {
+                SkillOverlayDefinition d = Definition;
+                return d != null && d.Stage1Effect.HasValue ? d.Stage1Effect.Value : -1;
+            }
+        }
+
+        private int CurrentStage2EffectOverride
+        {
+            get
+            {
+                SkillOverlayDefinition d = Definition;
+                return d != null && d.Stage2Effect.HasValue ? d.Stage2Effect.Value : -1;
             }
         }
 
@@ -287,12 +374,43 @@ namespace ShuiHuEdit.App.ViewModels.Human
             return true;
         }
 
+        private bool ApplyStage1EffectOverride(int value)
+        {
+            if (!CanEdit) return false;
+            if (value == -1)
+            {
+                SkillOverlayDefinition d = Definition;
+                if (d != null) d.Stage1Effect = null;
+                return true;
+            }
+            SkillOverlayDefinition def = EnsureDefinition();
+            if (def == null) return false;
+            def.Stage1Effect = value;
+            return true;
+        }
+
+        private bool ApplyStage2EffectOverride(int value)
+        {
+            if (!CanEdit) return false;
+            if (value == -1)
+            {
+                SkillOverlayDefinition d = Definition;
+                if (d != null) d.Stage2Effect = null;
+                return true;
+            }
+            SkillOverlayDefinition def = EnsureDefinition();
+            if (def == null) return false;
+            def.Stage2Effect = value;
+            return true;
+        }
+
         // ---------------------------------------------------------------- 候选刷新
 
         private void RefreshChoices()
         {
             RefreshActionChoices();
             RefreshEffectChoices();
+            RefreshStageEffectChoices();
             RefreshSourceActionChoices();
         }
 
@@ -382,6 +500,63 @@ namespace ShuiHuEdit.App.ViewModels.Human
             }
             finally { _updatingChoices = false; }
             RaisePropertyChanged("SelectedEffectChoice");
+        }
+
+        private void RefreshStageEffectChoices()
+        {
+            _updatingChoices = true;
+            try
+            {
+                FillStageEffectChoices(Stage1EffectChoices, BaseStage1EffectValue, CurrentStage1EffectOverride);
+                FillStageEffectChoices(Stage2EffectChoices, BaseStage2EffectValue, CurrentStage2EffectOverride);
+                _selectedStage1EffectChoice = FindChoice(Stage1EffectChoices, CurrentStage1EffectOverride);
+                _selectedStage2EffectChoice = FindChoice(Stage2EffectChoices, CurrentStage2EffectOverride);
+            }
+            finally { _updatingChoices = false; }
+            RaisePropertyChanged("SelectedStage1EffectChoice");
+            RaisePropertyChanged("SelectedStage2EffectChoice");
+        }
+
+        private void FillStageEffectChoices(ObservableCollection<FieldChoice> choices,
+                                            int baseValue, int current)
+        {
+            choices.Clear();
+            choices.Add(new FieldChoice
+            {
+                Value = -1,
+                Display = "继承基础特效（" + baseValue.ToString(CultureInfo.InvariantCulture) + "）"
+            });
+            choices.Add(new FieldChoice
+            {
+                Value = 0,
+                Display = "无特效（0：关闭该阶段）"
+            });
+            bool found = current == -1 || current == 0;
+            SkillResourceInventory inv = _workspace != null ? _workspace.Inventory : null;
+            if (inv != null)
+            {
+                for (int i = 0; i < inv.Effects.Count; i++)
+                {
+                    EffectResourceInfo e = inv.Effects[i];
+                    if (e.EffectId <= 0) continue;
+                    string label = e.IsOriginal
+                        ? "原版特效 " + e.EffectId.ToString(CultureInfo.InvariantCulture)
+                        : (string.IsNullOrEmpty(e.Name)
+                            ? "拓展特效 " + e.EffectId.ToString(CultureInfo.InvariantCulture)
+                            : "拓展特效 " + e.EffectId.ToString(CultureInfo.InvariantCulture) + " · " + e.Name);
+                    label += "（" + e.FrameCount.ToString(CultureInfo.InvariantCulture) + " 帧）";
+                    choices.Add(new FieldChoice { Value = e.EffectId, Display = label });
+                    if (e.EffectId == current) found = true;
+                }
+            }
+            if (!found)
+            {
+                choices.Add(new FieldChoice
+                {
+                    Value = current,
+                    Display = "旧文件特效 " + current.ToString(CultureInfo.InvariantCulture) + "（保留）"
+                });
+            }
         }
 
         private void RefreshSourceActionChoices()

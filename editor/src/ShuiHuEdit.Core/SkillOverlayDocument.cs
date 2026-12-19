@@ -77,9 +77,9 @@ namespace ShuiHuEdit.Core
     /// 一个技能（class + 技能下标）的覆盖定义，对应 logic-skills.txt 中合并后的
     /// skill / seg / shape 三类行。
     ///
-    /// <para>字段刻意覆盖了运行期 hook 支持的全部基础字段（即使编辑器拓展页不展示），
+    /// <para>字段刻意覆盖了运行期 hook 支持的全部技能行字段（含阶段 1/2 特效），
     /// 以便读取旧文件后原样保留；<see cref="HasBaseOverrides"/> 用于提示旧文件里存在
-    /// 覆盖基础记录的字段。</para>
+    /// 拓展页不编辑的基础记录字段。阶段 1/2 特效由拓展页的「阶段特效」编辑。</para>
     /// </summary>
     public sealed class SkillOverlayDefinition
     {
@@ -99,6 +99,8 @@ namespace ShuiHuEdit.Core
 
         public int? Action { get; set; }
         public int? Effect { get; set; }
+        public int? Stage1Effect { get; set; }
+        public int? Stage2Effect { get; set; }
         public int? Width { get; set; }
         public int? Category { get; set; }
         public int? Mp { get; set; }
@@ -110,12 +112,13 @@ namespace ShuiHuEdit.Core
         public SkillOverlaySegment[] Segments { get; private set; }
         public List<SkillOverlayShapeCell> ShapeCells { get; private set; }
 
-        /// <summary>是否存在任意覆盖（基础字段、任一段字段或形状）。</summary>
+        /// <summary>是否存在任意覆盖（技能行字段、任一段字段或形状）。</summary>
         public bool HasOverrides
         {
             get
             {
-                if (Action.HasValue || Effect.HasValue || Width.HasValue || Category.HasValue ||
+                if (Action.HasValue || Effect.HasValue || Stage1Effect.HasValue ||
+                    Stage2Effect.HasValue || Width.HasValue || Category.HasValue ||
                     Mp.HasValue || Power.HasValue || Hit.HasValue || Crit.HasValue || Range.HasValue)
                     return true;
                 for (int i = 0; i < Segments.Length; i++)
@@ -193,6 +196,8 @@ namespace ShuiHuEdit.Core
             {
                 Action = Action,
                 Effect = Effect,
+                Stage1Effect = Stage1Effect,
+                Stage2Effect = Stage2Effect,
                 Width = Width,
                 Category = Category,
                 Mp = Mp,
@@ -212,7 +217,9 @@ namespace ShuiHuEdit.Core
             if (ReferenceEquals(this, other)) return true;
             if (other == null) return false;
             if (ClassIndex != other.ClassIndex || SkillIndex != other.SkillIndex) return false;
-            if (Action != other.Action || Effect != other.Effect || Width != other.Width ||
+            if (Action != other.Action || Effect != other.Effect ||
+                Stage1Effect != other.Stage1Effect || Stage2Effect != other.Stage2Effect ||
+                Width != other.Width ||
                 Category != other.Category || Mp != other.Mp || Power != other.Power ||
                 Hit != other.Hit || Crit != other.Crit || Range != other.Range) return false;
             for (int i = 0; i < Segments.Length; i++)
@@ -434,13 +441,16 @@ namespace ShuiHuEdit.Core
                 SkillOverlayDefinition d = _definitions[i];
                 if (!d.HasOverrides) continue;
 
-                if (d.Action.HasValue || d.Effect.HasValue || d.Width.HasValue || d.Category.HasValue ||
+                if (d.Action.HasValue || d.Effect.HasValue || d.Stage1Effect.HasValue ||
+                    d.Stage2Effect.HasValue || d.Width.HasValue || d.Category.HasValue ||
                     d.Mp.HasValue || d.Power.HasValue || d.Hit.HasValue || d.Crit.HasValue || d.Range.HasValue)
                 {
                     sb.Append("skill ").Append(d.ClassIndex.ToString(CultureInfo.InvariantCulture))
                       .Append(' ').Append(d.SkillIndex.ToString(CultureInfo.InvariantCulture));
                     AppendField(sb, "action", d.Action);
                     AppendField(sb, "effect", d.Effect);
+                    AppendField(sb, "fx2", d.Stage1Effect);
+                    AppendField(sb, "fx3", d.Stage2Effect);
                     AppendField(sb, "width", d.Width);
                     AppendField(sb, "category", d.Category);
                     AppendField(sb, "mp", d.Mp);
@@ -525,7 +535,7 @@ namespace ShuiHuEdit.Core
                     continue;
                 }
                 if (!ApplySkillField(def, key, value))
-                    _warnings.Add("第 " + lineNo + " 行：基础字段非法 " + tokens[i]);
+                    _warnings.Add("第 " + lineNo + " 行：技能字段非法 " + tokens[i]);
             }
         }
 
@@ -615,6 +625,14 @@ namespace ShuiHuEdit.Core
                 case "fx":
                     if (value < 0 || value > 255) return false;
                     d.Effect = (int)value; return true;
+                case "fx2":
+                case "effect2":
+                    if (value < 0 || value > 255) return false;
+                    d.Stage1Effect = (int)value; return true;
+                case "fx3":
+                case "effect3":
+                    if (value < 0 || value > 255) return false;
+                    d.Stage2Effect = (int)value; return true;
                 case "width":
                     if (value < 0 || value > 127) return false;
                     d.Width = (int)value; return true;

@@ -16,6 +16,7 @@ namespace ShuiHuEdit.Tests
         public void Run(TestRunner t)
         {
             ParseAndRoundTrip(t);
+            StageEffects(t);
             FieldValidation(t);
             Limits(t);
             SnapshotAndReplace(t);
@@ -160,6 +161,57 @@ namespace ShuiHuEdit.Tests
             t.Check(doc.PreservedLines.Count == 1 &&
                     doc.PreservedLines[0].StartsWith("shape ", StringComparison.Ordinal),
                 "边界：坐标非法的 shape 行原样保留");
+        }
+
+        private static void StageEffects(TestRunner t)
+        {
+            t.Section("stage");
+            SkillOverlayDocument doc = SkillOverlayDocument.Parse(
+                "skill 1 1 effect2=61 effect3=39\r\n" +
+                "skill 2 2 fx2=0 fx3=255\r\n");
+            SkillOverlayDefinition d = doc.Find(1, 1);
+            t.Check(d != null, "阶段：定义可解析");
+            if (d != null)
+            {
+                t.EqInt(61, V(d.Stage1Effect), "阶段：effect2 别名映射到阶段 1");
+                t.EqInt(39, V(d.Stage2Effect), "阶段：effect3 别名映射到阶段 2");
+                t.Check(d.HasOverrides, "阶段：阶段字段算有效覆盖");
+                t.Check(!d.HasBaseOverrides, "阶段：阶段字段不算旧文件基础字段");
+                t.Check(!d.GetBaseFieldNames().Contains("fx2") && !d.GetBaseFieldNames().Contains("fx3"),
+                    "阶段：阶段字段不进入旧基础字段提示");
+            }
+            SkillOverlayDefinition d2 = doc.Find(2, 2);
+            t.Check(d2 != null && d2.Stage1Effect == 0 && d2.Stage2Effect == 255,
+                "阶段：0 与 255 边界可解析");
+            t.EqInt(2, doc.NonEmptyDefinitionCount, "阶段：两个阶段定义计入非空定义");
+
+            string text = doc.ToText();
+            t.Check(text.IndexOf("fx2=61", StringComparison.Ordinal) >= 0 &&
+                    text.IndexOf("fx3=39", StringComparison.Ordinal) >= 0,
+                "阶段：写出使用规范键名 fx2/fx3");
+            SkillOverlayDocument again = SkillOverlayDocument.Parse(text);
+            SkillOverlayDefinition a = again.Find(1, 1);
+            t.Check(a != null && a.Stage1Effect == 61 && a.Stage2Effect == 39,
+                "阶段：写读后阶段字段保持");
+
+            SkillOverlayDocument baseline = doc.Clone();
+            if (d != null)
+            {
+                d.Stage1Effect = 5;
+                t.Check(!d.DataEquals(baseline.Find(1, 1)), "阶段：DataEquals 识别阶段字段差异");
+                d.Stage1Effect = 61;
+                t.Check(d.DataEquals(baseline.Find(1, 1)), "阶段：恢复后 DataEquals 一致");
+            }
+            SkillOverlayDefinition copy = baseline.Find(1, 1).Clone();
+            copy.Stage2Effect = 0;
+            t.Check(baseline.Find(1, 1).Stage2Effect == 39, "阶段：Clone 保留阶段字段且为深拷贝");
+
+            SkillOverlayDocument invalid = SkillOverlayDocument.Parse(
+                "skill 1 1 fx2=256 fx3=-1\r\n");
+            SkillOverlayDefinition bad = invalid.Find(1, 1);
+            t.Check(bad != null && !bad.Stage1Effect.HasValue && !bad.Stage2Effect.HasValue,
+                "阶段：越界阶段特效被拒绝");
+            t.Check(invalid.Warnings.Count >= 2, "阶段：越界阶段特效产生警告");
         }
 
         private static void Limits(TestRunner t)

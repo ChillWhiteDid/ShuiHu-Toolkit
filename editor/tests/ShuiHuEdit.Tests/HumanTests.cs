@@ -299,6 +299,8 @@ namespace ShuiHuEdit.Tests
                     if (h.SkillCost(cls, i) != ByteUtil.U16(orig, so + 0x12)) skillMismatch++;
                     if (h.SkillHit(cls, i) != ByteUtil.S16(orig, so + 0x14)) skillMismatch++;
                     if (h.SkillCrit(cls, i) != ByteUtil.U16(orig, so + 0x16)) skillMismatch++;
+                    if (h.SkillStage1Effect(cls, i) != ByteUtil.U16(orig, so + 0x18)) skillMismatch++;
+                    if (h.SkillStage2Effect(cls, i) != ByteUtil.U16(orig, so + 0x1A)) skillMismatch++;
                     for (int seg = 0; seg < 4; seg++)
                     {
                         for (int fd = 0; fd < 3; fd++)
