@@ -316,6 +316,8 @@ namespace ShuiHuEdit.Tests
                     if (h.SetSkillCat(cls, i, h.SkillCat(cls, i)) != 0) skillSetFail++;
                     if (h.SetSkillHidden(cls, i, h.SkillHidden(cls, i)) != 0) skillSetFail++;
                     if (h.SetSkillAoe(cls, i, h.SkillAoe(cls, i)) != 0) skillSetFail++;
+                    if (h.SetSkillStage1Effect(cls, i, h.SkillStage1Effect(cls, i)) != 0) skillSetFail++;
+                    if (h.SetSkillStage2Effect(cls, i, h.SkillStage2Effect(cls, i)) != 0) skillSetFail++;
                     if (h.SetSkillPower(cls, i, h.SkillPower(cls, i)) != 0) skillSetFail++;
                     if (h.SetSkillStatus(cls, i, h.SkillStatus(cls, i)) != 0) skillSetFail++;
                     if (h.SetSkillMinReach(cls, i, h.SkillMinReach(cls, i)) != 0) skillSetFail++;
@@ -379,6 +381,10 @@ namespace ShuiHuEdit.Tests
             t.EqInt(0, h.SetSkillCost(0, 0, 999), "SetSkillCost 999 合法");
             t.EqInt(-2, h.SetSkillRange(0, 0, 100), "SetSkillRange 100 → -2");
             t.EqInt(-2, h.SetSkillAoe(0, 0, 1000), "SetSkillAoe 1000 → -2");
+            t.EqInt(-2, h.SetSkillStage1Effect(0, 0, 1000), "SetSkillStage1Effect 1000 → -2");
+            t.EqInt(0, h.SetSkillStage1Effect(0, 0, 999), "SetSkillStage1Effect 999 合法");
+            t.EqInt(-2, h.SetSkillStage2Effect(0, 0, 1000), "SetSkillStage2Effect 1000 → -2");
+            t.EqInt(0, h.SetSkillStage2Effect(0, 0, 999), "SetSkillStage2Effect 999 合法");
             t.EqInt(-2, h.SetSkillReach(0, 0, 100), "SetSkillReach 100 → -2");
             t.EqInt(-2, h.SetSkillStatus(0, 0, 101), "SetSkillStatus 101 → -2");
             t.EqInt(-2, h.SetSkillHit(0, 0, -1000), "SetSkillHit -1000 → -2");
@@ -407,6 +413,8 @@ namespace ShuiHuEdit.Tests
                     h.SetSkillCat(cls, i, orig[so + 0x02]);
                     h.SetSkillHidden(cls, i, orig[so + 0x05]);
                     h.SetSkillAoe(cls, i, ByteUtil.U16(orig, so + 0x06));
+                    h.SetSkillStage1Effect(cls, i, ByteUtil.U16(orig, so + 0x18));
+                    h.SetSkillStage2Effect(cls, i, ByteUtil.U16(orig, so + 0x1A));
                     h.SetSkillPower(cls, i, ByteUtil.S16(orig, so + 0x08));
                     h.SetSkillMinReach(cls, i, orig[so + 0x0C]);
                     h.SetSkillReach(cls, i, orig[so + 0x0D]);

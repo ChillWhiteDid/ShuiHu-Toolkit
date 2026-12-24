@@ -78,7 +78,7 @@
                     </Border>
                 </Grid>
                 <TextBlock Style="{StaticResource Text.Faint}" TextWrapping="Wrap"
-                           Text="本页只放原版数据无法表达或基础页没有入口的内容：新动作组、整招/阶段 1/2 特效、逐段专用 fx、自定义命中形状。范围半径、威力、触发帧/倍率/方向等仍在「基础修改」页修改。" />
+                            Text="本页放原版数据无法表达、或需要在原版值上做运行覆盖的内容：新动作组、整招/阶段 1/2 特效覆盖、逐段专用 fx、自定义命中形状。阶段 1/2 特效的原版值现在可在「基础修改」页改；范围半径、威力、触发帧/倍率/方向等仍在「基础修改」页修改。" />
                 <TextBlock Text="{Binding DefinitionCountText}" Style="{StaticResource Text.Dim}"
                            Margin="0,5,0,0" />
                 <TextBlock Text="{Binding LogicStatusText}" Style="{StaticResource Text.Faint}"
@@ -171,7 +171,7 @@
                 <TextBlock Text="阶段 1/2 特效（拓展覆盖）" Style="{StaticResource Text.CardTitle}"
                            Margin="0,0,0,3" />
                 <TextBlock Style="{StaticResource Text.Faint}" TextWrapping="Wrap"
-                           Text="原版技能记录还有阶段 1（第二段）和阶段 2（最终结算）两个追加特效号，基础修改页没有入口。这里可选择继承原值、明确设为 0 关闭该阶段，或覆盖为原版/新增特效。阶段 1 由阶段 0 命中后生成，阶段 2 需阶段 1 命中且当前格有合法目标；最终结算只在阶段 2 发生。预览会按各特效自己的命中帧模拟阶段链，阶段 2 的合法目标可在预览控件中假定；真实伤害和音效仍不模拟。" />
+                            Text="原版技能记录还有阶段 1（第二段）和阶段 2（最终结算）两个追加特效号；它们的原版值现在可在「基础修改」页修改。这里用于在此基础上做覆盖：可选择继承基础值、明确设为 0 关闭该阶段，或覆盖为原版/新增特效。阶段 1 由阶段 0 命中后生成；阶段 2 由阶段 1 命中后生成（阶段 1 为 0 时由阶段 0 命中继续），且生成阶段 2 需要当前格有合法目标；阶段 2 能生成时最终结算只在阶段 2。预览会按各特效自己的命中帧模拟阶段链，阶段 2 的合法目标可在预览控件中假定；真实伤害和音效仍不模拟。" />
                 <Grid Margin="0,7,0,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="90" />

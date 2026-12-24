@@ -165,7 +165,7 @@ namespace ShuiHuEdit.App
                     dlg.Close();
                     sb.AppendLine("dialog OK : 写入预览 " + dw + "x" + dh + " → " + dlgPath);
 
-                    // 技能字段释义自检：29 个字段（14 标量 + 5 段 × 3）都必须有功能说明，且不得含技术标记
+                    // 技能字段释义自检：31 个字段（16 标量 + 5 段 × 3）都必须有功能说明，且不得含技术标记
                     int withHint = 0;
                     string[] techMarkers = { "+0x", "FUN_", "u8", "u16", "s16", "u32" };
                     for (int k = 0; k < ViewModels.Human.SkillFields.Count; k++)
@@ -1147,10 +1147,11 @@ namespace ShuiHuEdit.App
                                         sidValueBox.IsEnabled);
                                 string[] expectedGridLabels =
                                 {
-                                    "学习等级", "隐藏技", "气力消耗", "威力", "命中", "暴击",
-                                    "射程", "最小射程", "范围半径", "特效号/SE", "类别", "动作块"
+                                    "动作块", "学习等级", "类别", "隐藏技", "特效号/SE", "气力消耗",
+                                    "阶段1特效", "威力", "阶段2特效", "命中", "射程", "暴击",
+                                    "范围半径", "最小射程"
                                 };
-                                if (baseVm.Fields.Count != 14 || baseVm.GridFields.Count != expectedGridLabels.Length ||
+                                if (baseVm.Fields.Count != 16 || baseVm.GridFields.Count != expectedGridLabels.Length ||
                                     baseVm.GridFields.Contains(sidEditor) || baseVm.GridFields.Contains(statusEditor) ||
                                     !baseVm.GridFields.Contains(categoryEditor))
                                     throw new InvalidOperationException("技能号/附加状态%未从字段网格首行拆出，或类别未回到字段网格");
@@ -1187,7 +1188,7 @@ namespace ShuiHuEdit.App
                                 sb.AppendLine(
                                     "skill sid row OK : 技能号只读置灰；唯一「加载整条技能…」紧邻技能号；鼠标悬停说明正常");
                                 sb.AppendLine(
-                                    "field grid OK : 首行只读技能号+附加状态%；类别回到左列末行；其余字段保持原两列配对（学习等级|隐藏技 … 类别|动作块）");
+                                    "field grid OK : 首行只读技能号+附加状态%；左列自上而下为 动作块/类别/特效号/阶段1特效/阶段2特效/射程/范围半径，其余字段在右列");
                                 int totalSkillRecords = 0;
                                 for (int c = 0; c < baseVm.Human.Count; c++)
                                 {
@@ -1385,6 +1386,39 @@ namespace ShuiHuEdit.App
                                     sb.AppendLine("numeric wheel SKIP : 当前环境无法取得键盘焦点");
                                 }
 
+                                ViewModels.Human.FieldEditor stage1Editor =
+                                    baseVm.Fields[ViewModels.Human.SkillFields.Stage1EffectFieldIndex];
+                                if (!string.Equals(stage1Editor.Label, "阶段1特效", StringComparison.Ordinal))
+                                    throw new InvalidOperationException("基础页阶段1特效字段标签意外变化：" + stage1Editor.Label);
+                                if (baseVm.OverlayWorkspace != null && baseVm.OverlayWorkspace.Inventory != null)
+                                {
+                                    System.Windows.Controls.ComboBox stage1Combo =
+                                        FindVisualChildByDataContext<System.Windows.Controls.ComboBox>(window, stage1Editor);
+                                    if (stage1Combo == null)
+                                        throw new InvalidOperationException("找不到基础页阶段1特效下拉框");
+                                    int originalStage1 =
+                                        baseVm.Human.SkillStage1Effect(baseVm.ClassIndex, baseVm.SelectedIndex);
+                                    ViewModels.Human.FieldChoice alternative =
+                                        stage1Editor.Choices.FirstOrDefault(c => c.Value != originalStage1);
+                                    if (alternative == null)
+                                        throw new InvalidOperationException("基础页阶段1特效没有可切换的原版候选");
+                                    stage1Combo.SelectedItem = alternative;
+                                    Pump();
+                                    if (baseVm.Human.SkillStage1Effect(baseVm.ClassIndex, baseVm.SelectedIndex) != alternative.Value ||
+                                        stage1Editor.Value != alternative.Value)
+                                        throw new InvalidOperationException("基础页阶段1特效下拉没有写入原版 HUMAN.HUM 字段");
+                                    ViewModels.Human.FieldChoice originalChoice =
+                                        stage1Editor.Choices.FirstOrDefault(c => c.Value == originalStage1);
+                                    if (originalChoice == null)
+                                        throw new InvalidOperationException("基础页阶段1特效无法还原原值");
+                                    stage1Combo.SelectedItem = originalChoice;
+                                    Pump();
+                                    if (baseVm.Human.SkillStage1Effect(baseVm.ClassIndex, baseVm.SelectedIndex) != originalStage1 ||
+                                        stage1Editor.Value != originalStage1 || baseVm.ChangedCount != 0)
+                                        throw new InvalidOperationException("基础页阶段1特效还原后仍有脏修改");
+                                    sb.AppendLine("base stage fields OK : 基础页阶段1/2特效可选择原版特效并写回原版字段");
+                                }
+
                                 skillPanel.SelectOverlayTab();
                                 Pump();
                                 window.UpdateLayout();
@@ -1407,8 +1441,10 @@ namespace ShuiHuEdit.App
                                 if (baseVm.OverlayWorkspace != null && baseVm.OverlayWorkspace.Inventory != null)
                                 {
                                     if (!baseVm.Fields[ViewModels.Human.SkillFields.ActionFieldIndex].HasChoices ||
-                                        !baseVm.Fields[ViewModels.Human.SkillFields.EffectFieldIndex].HasChoices)
-                                        throw new InvalidOperationException("基础页动作块/特效号没有切到原版资源选择器");
+                                        !baseVm.Fields[ViewModels.Human.SkillFields.EffectFieldIndex].HasChoices ||
+                                        !baseVm.Fields[ViewModels.Human.SkillFields.Stage1EffectFieldIndex].HasChoices ||
+                                        !baseVm.Fields[ViewModels.Human.SkillFields.Stage2EffectFieldIndex].HasChoices)
+                                        throw new InvalidOperationException("基础页动作块/特效号/阶段1/2特效没有切到原版资源选择器");
                                 }
                                 if (baseVm.OverlayWorkspace != null && baseVm.OverlayWorkspace.IsDirty)
                                     throw new InvalidOperationException("仅打开拓展页就产生了未保存修改（绑定回写/模型自变更）");
@@ -1525,6 +1561,8 @@ namespace ShuiHuEdit.App
                                             baseVm.OverlayWorkspace.Document.Find(baseVm.ClassIndex, baseVm.SelectedIndex);
                                         if (stage1Def == null || stage1Def.Stage1Effect != 0)
                                             throw new InvalidOperationException("阶段 1 特效选择没有写入 fx2 覆盖");
+                                        if (baseVm.OverlayBaseWarningText.IndexOf("阶段1特效(fx2)", StringComparison.Ordinal) < 0)
+                                            throw new InvalidOperationException("阶段1覆盖后基础页没有提示阶段1特效覆盖");
                                         var inherit = extendVm.Stage1EffectChoices.FirstOrDefault(c => c.Value == -1);
                                         cmbStage1Effect.SelectedItem = inherit;
                                         Pump();
@@ -1535,6 +1573,8 @@ namespace ShuiHuEdit.App
                                             baseVm.OverlayWorkspace.Document.Find(baseVm.ClassIndex, baseVm.SelectedIndex);
                                         if (stage1Def != null && stage1Def.Stage1Effect.HasValue)
                                             throw new InvalidOperationException("阶段 1 特效切回继承后仍保留 fx2 覆盖");
+                                        if (baseVm.OverlayBaseWarningText.IndexOf("阶段1特效(fx2)", StringComparison.Ordinal) >= 0)
+                                            throw new InvalidOperationException("阶段1覆盖切回继承后基础页仍提示阶段1特效覆盖");
                                     }
                                     if (extendVm.SelectedStage2EffectChoice.Value == -1)
                                     {

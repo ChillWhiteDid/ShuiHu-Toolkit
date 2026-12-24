@@ -35,21 +35,21 @@ namespace ShuiHuEdit.App.ViewModels.Human
     }
 
     /// <summary>
-    /// 技能子项的可编辑字段表（14 个标量 + 5 段 × 3 项段表 = 29 项），技能树子窗与人物页共用。
+    /// 技能子项的可编辑字段表（16 个标量 + 5 段 × 3 项段表 = 31 项），技能树子窗与人物页共用。
     ///
     /// <para>刻意**不含**技能子项条数 <c>n</c>（记录 +0x2D）与记录 +0x2F 的 u32：那是文件布局 / 运行时指针，
     /// 增删条数会改变文件长度并破坏后续记录偏移，Core 也不提供写入口（草图 §5.7「隐藏技编辑边界」）。</para>
     /// </summary>
     public static class SkillFields
     {
-        /// <summary>字段个数（29）。</summary>
-        public const int Count = 29;
+        /// <summary>字段个数（31）。</summary>
+        public const int Count = 31;
 
-        /// <summary>前 14 项是标量字段，后 15 项是 5 段 × {触发帧, 倍率%, 方向}。</summary>
+        /// <summary>前 16 项是标量字段，后 15 项是 5 段 × {触发帧, 倍率%, 方向}。</summary>
         public static readonly SkillFieldDef[] All = Build();
 
         /// <summary>段表在 <see cref="All"/> 里的起始下标。</summary>
-        public const int SegmentStart = 14;
+        public const int SegmentStart = 16;
 
         /// <summary>技能号在 <see cref="All"/> 里的下标（基础页只读，由整条技能载入一起更换）。</summary>
         public const int SidFieldIndex = 0;
@@ -66,11 +66,23 @@ namespace ShuiHuEdit.App.ViewModels.Human
         /// <summary>附加状态%在 <see cref="All"/> 里的下标（只对应状态 1）。</summary>
         public const int StatusFieldIndex = 12;
 
+        /// <summary>射程在 <see cref="All"/> 里的下标。</summary>
+        public const int ReachFieldIndex = 8;
+
+        /// <summary>范围半径在 <see cref="All"/> 里的下标。</summary>
+        public const int RangeFieldIndex = 10;
+
         /// <summary>特效号/SE 在 <see cref="All"/> 里的下标（基础页用原版特效选择一个原版值）。</summary>
         public const int EffectFieldIndex = 11;
 
         /// <summary>动作块在 <see cref="All"/> 里的下标（基础页用原版动作组选择一个原版值）。</summary>
         public const int ActionFieldIndex = 13;
+
+        /// <summary>阶段 1 特效在 <see cref="All"/> 里的下标（基础页用原版特效选择一个原版值）。</summary>
+        public const int Stage1EffectFieldIndex = 14;
+
+        /// <summary>阶段 2 特效在 <see cref="All"/> 里的下标（基础页用原版特效选择一个原版值）。</summary>
+        public const int Stage2EffectFieldIndex = 15;
 
         private static SkillFieldDef[] Build()
         {
@@ -121,6 +133,14 @@ namespace ShuiHuEdit.App.ViewModels.Human
             Add(list, "动作块", 0, 255,
                 delegate(ShHuman h, int c, int i) { return h.SkillAction(c, i); },
                 delegate(ShHuman h, int c, int i, int v) { return h.SetSkillAction(c, i, v); }, "动作块：选择释放技能时人物的动作动画。");
+            Add(list, "阶段1特效", 0, 999,
+                delegate(ShHuman h, int c, int i) { return h.SkillStage1Effect(c, i); },
+                delegate(ShHuman h, int c, int i, int v) { return h.SetSkillStage1Effect(c, i, v); },
+                "阶段1特效：主特效命中后追加的第二段特效；0 = 该阶段不追加。基础页改原版记录，拓展页的覆盖优先。");
+            Add(list, "阶段2特效", 0, 999,
+                delegate(ShHuman h, int c, int i) { return h.SkillStage2Effect(c, i); },
+                delegate(ShHuman h, int c, int i, int v) { return h.SetSkillStage2Effect(c, i, v); },
+                "阶段2特效：阶段1（阶段1为0时为主特效）命中且当前格有合法目标时追加的最终阶段特效；0 = 该阶段不追加。基础页改原版记录，拓展页的覆盖优先。");
 
             // 5 段 × {触发帧, 倍率%, 方向}（Core 支持 seg 0..4，第 5 段数据恒 0）
             for (int seg = 0; seg < 5; seg++)

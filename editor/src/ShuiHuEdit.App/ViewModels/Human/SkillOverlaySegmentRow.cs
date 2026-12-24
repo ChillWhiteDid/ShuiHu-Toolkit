@@ -104,6 +104,8 @@ namespace ShuiHuEdit.App.ViewModels.Human
             {
                 case "action": return "动作块(action)";
                 case "effect": return "特效号(effect)";
+                case "fx2": return "阶段1特效(fx2)";
+                case "fx3": return "阶段2特效(fx3)";
                 case "width": return "范围半径(width)";
                 case "category": return "类别(category)";
                 case "mp": return "气力消耗(mp)";

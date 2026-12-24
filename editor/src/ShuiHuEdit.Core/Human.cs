@@ -738,6 +738,26 @@ namespace ShuiHuEdit.Core
             return 0;
         }
 
+        /// <summary>只改内存：写阶段 1 特效（+0x18，0..999）。</summary>
+        public int SetSkillStage1Effect(int cls, int i, int v)
+        {
+            int off = SkillOff(cls, i);
+            if (off < 0) return ErrBadArg;
+            if (v < 0 || v > 999) return ErrRange;
+            ByteUtil.SetU16(_data, off + 0x18, v);
+            return 0;
+        }
+
+        /// <summary>只改内存：写阶段 2 特效（+0x1A，0..999）。</summary>
+        public int SetSkillStage2Effect(int cls, int i, int v)
+        {
+            int off = SkillOff(cls, i);
+            if (off < 0) return ErrBadArg;
+            if (v < 0 || v > 999) return ErrRange;
+            ByteUtil.SetU16(_data, off + 0x1A, v);
+            return 0;
+        }
+
         /// <summary>只改内存：写射程 Reach（+0x0D，0..99）。对应旧 <c>sh_human_set_skill_reach</c>。</summary>
         public int SetSkillReach(int cls, int i, int v)
         {

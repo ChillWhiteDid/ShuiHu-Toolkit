@@ -163,8 +163,8 @@ namespace ShuiHuEdit.App.ViewModels.Human
         private readonly Action _onChanged;
         private readonly SkillOverlayWorkspace _workspace;
 
-        private readonly FieldEditor[] _allEditors;    // 29 项，下标与 SkillFields.All 对齐
-        private int[] _origSkill;                      // n × 29
+        private readonly FieldEditor[] _allEditors;    // 31 项，下标与 SkillFields.All 对齐
+        private int[] _origSkill;                      // n × 31
         private int _selectedIndex = -1;
         private string _overlayBaseWarningText = string.Empty;
         private string _resourceSelectionHint = string.Empty;
@@ -220,18 +220,41 @@ namespace ShuiHuEdit.App.ViewModels.Human
             SkillsView.SortDescriptions.Add(new SortDescription("Index", ListSortDirection.Ascending));
 
             // 中栏 / 右栏的可见编辑单元
-            for (int k = 0; k < 14; k++)
+            for (int k = 0; k < SkillFields.SegmentStart; k++)
             {
                 Fields.Add(_allEditors[k]);
-                if (k == SkillFields.SidFieldIndex || k == SkillFields.StatusFieldIndex ||
-                    k == SkillFields.CategoryFieldIndex)
-                    continue;
-                GridFields.Add(_allEditors[k]);
             }
-            // 首行左侧是只读技能号，右侧是附加状态%；类别回到左列末行（原附加状态%的位置）。
-            int actionPosition = GridFields.IndexOf(_allEditors[SkillFields.ActionFieldIndex]);
-            if (actionPosition < 0) GridFields.Add(_allEditors[SkillFields.CategoryFieldIndex]);
-            else GridFields.Insert(actionPosition, _allEditors[SkillFields.CategoryFieldIndex]);
+            // 左列从上到下固定为「动作块 → 类别 → 特效号 → 阶段1 → 阶段2 → 射程 → 范围半径」；
+            // 其余字段按原顺序放在右列。首行仍是只读技能号 + 附加状态%。
+            var leftColumn = new[]
+            {
+                SkillFields.ActionFieldIndex,
+                SkillFields.CategoryFieldIndex,
+                SkillFields.EffectFieldIndex,
+                SkillFields.Stage1EffectFieldIndex,
+                SkillFields.Stage2EffectFieldIndex,
+                SkillFields.ReachFieldIndex,
+                SkillFields.RangeFieldIndex
+            };
+            var rightColumn = new List<FieldEditor>();
+            for (int k = 0; k < SkillFields.SegmentStart; k++)
+            {
+                if (k == SkillFields.SidFieldIndex || k == SkillFields.StatusFieldIndex) continue;
+                bool inLeftColumn = false;
+                for (int i = 0; i < leftColumn.Length; i++)
+                {
+                    if (leftColumn[i] != k) continue;
+                    inLeftColumn = true;
+                    break;
+                }
+                if (!inLeftColumn) rightColumn.Add(_allEditors[k]);
+            }
+            int rowCount = Math.Max(leftColumn.Length, rightColumn.Count);
+            for (int row = 0; row < rowCount; row++)
+            {
+                if (row < leftColumn.Length) GridFields.Add(_allEditors[leftColumn[row]]);
+                if (row < rightColumn.Count) GridFields.Add(rightColumn[row]);
+            }
             for (int seg = 0; seg < 5; seg++)
             {
                 int baseIndex = SkillFields.SegmentStart + seg * 3;
@@ -262,12 +285,12 @@ namespace ShuiHuEdit.App.ViewModels.Human
         /// <summary>左列列表视图：按「学习等级(Lv)」升序，同等级按记录顺序。</summary>
         public ListCollectionView SkillsView { get; private set; }
 
-        /// <summary>14 个标量字段编辑单元（含只读技能号；下标与 SkillFields.All 的标量部分对齐）。</summary>
+        /// <summary>16 个标量字段编辑单元（含只读技能号；下标与 SkillFields.All 的标量部分对齐）。</summary>
         public ObservableCollection<FieldEditor> Fields { get; private set; }
 
         /// <summary>
-        /// 显示在 2 列字段网格中的 12 个字段。首行固定为只读技能号与附加状态%；
-        /// 类别位于左列末行（原附加状态%的位置），其余字段保持原两列配对。
+        /// 显示在 2 列字段网格中的 14 个字段。首行固定为只读技能号与附加状态%；
+        /// 左列固定为「动作块 / 类别 / 特效号 / 阶段1 / 阶段2 / 射程 / 范围半径」，其余字段在右列。
         /// </summary>
         public ObservableCollection<FieldEditor> GridFields { get; private set; }
 
@@ -446,7 +469,7 @@ namespace ShuiHuEdit.App.ViewModels.Human
             }
         }
 
-        /// <summary>把选中技能的 29 个字段回填到编辑单元（不触发回调）。</summary>
+        /// <summary>把选中技能的 31 个字段回填到编辑单元（不触发回调）。</summary>
         private void LoadEditorValues()
         {
             bool enabled = _selectedIndex >= 0;
@@ -544,7 +567,7 @@ namespace ShuiHuEdit.App.ViewModels.Human
         }
 
         /// <summary>
-        /// 刷新基础页「动作块 / 特效号」的原版资源候选。候选来自 MAN/EFFECT 资源清单：
+        /// 刷新基础页「动作块 / 特效号 / 阶段 1/2 特效」的原版资源候选。候选来自 MAN/EFFECT 资源清单：
         /// 只列原版资源（动作组按当前职业、动作码 0）；若当前基础值不在原版集合内，
         /// 追加一个“当前值（保留）”候选，避免把旧数值静默丢掉或显示成别的资源。
         /// 资源清单不可用时退回 Min..Max 数值输入。
@@ -556,16 +579,20 @@ namespace ShuiHuEdit.App.ViewModels.Human
             if (inv == null)
             {
                 SetResourceSelectionHint(_workspace == null
-                    ? "未找到游戏目录：动作块 / 特效号暂按数值范围编辑。"
+                    ? "未找到游戏目录：动作块 / 特效号 / 阶段 1/2 特效暂按数值范围编辑。"
                     : "MAN/EFFECT 资源清单不可用（" + (_workspace.InventoryError ?? "未知原因") +
-                      "）：动作块 / 特效号暂按数值范围编辑。");
+                      "）：动作块 / 特效号 / 阶段 1/2 特效暂按数值范围编辑。");
                 _allEditors[SkillFields.ActionFieldIndex].SetChoices(null);
                 _allEditors[SkillFields.ActionFieldIndex].SetRangeText(null);
                 _allEditors[SkillFields.EffectFieldIndex].SetChoices(null);
                 _allEditors[SkillFields.EffectFieldIndex].SetRangeText(null);
+                _allEditors[SkillFields.Stage1EffectFieldIndex].SetChoices(null);
+                _allEditors[SkillFields.Stage1EffectFieldIndex].SetRangeText(null);
+                _allEditors[SkillFields.Stage2EffectFieldIndex].SetChoices(null);
+                _allEditors[SkillFields.Stage2EffectFieldIndex].SetRangeText(null);
                 return;
             }
-            SetResourceSelectionHint("动作块 / 特效号（SE）仅选择原版 MAN / EFFECT 资源；新增动作与新特效在「拓展修改」页配置。");
+            SetResourceSelectionHint("动作块 / 特效号（SE）/ 阶段 1/2 特效仅选择原版 MAN / EFFECT 资源；新增动作与新特效在「拓展修改」页配置。");
 
             int currentAction = CurrentSkillValue(SkillFields.ActionFieldIndex);
             var actionChoices = new List<FieldChoice>();
@@ -593,7 +620,14 @@ namespace ShuiHuEdit.App.ViewModels.Human
             _allEditors[SkillFields.ActionFieldIndex].SetChoices(actionChoices);
             _allEditors[SkillFields.ActionFieldIndex].SetRangeText("原版");
 
-            int currentEffect = CurrentSkillValue(SkillFields.EffectFieldIndex);
+            ApplyOriginalEffectChoices(SkillFields.EffectFieldIndex, inv);
+            ApplyOriginalEffectChoices(SkillFields.Stage1EffectFieldIndex, inv);
+            ApplyOriginalEffectChoices(SkillFields.Stage2EffectFieldIndex, inv);
+        }
+
+        private void ApplyOriginalEffectChoices(int fieldIndex, SkillResourceInventory inv)
+        {
+            int currentEffect = CurrentSkillValue(fieldIndex);
             var effectChoices = new List<FieldChoice>();
             effectChoices.Add(new FieldChoice { Value = 0, Display = "无特效" });
             bool effectFound = currentEffect == 0;
@@ -616,8 +650,8 @@ namespace ShuiHuEdit.App.ViewModels.Human
                               (SkillResourceBaseline.IsOriginalEffect(currentEffect) ? "（保留）" : "（非原版）")
                 });
             }
-            _allEditors[SkillFields.EffectFieldIndex].SetChoices(effectChoices);
-            _allEditors[SkillFields.EffectFieldIndex].SetRangeText("原版");
+            _allEditors[fieldIndex].SetChoices(effectChoices);
+            _allEditors[fieldIndex].SetRangeText("原版");
         }
 
         /// <summary>
@@ -691,7 +725,7 @@ namespace ShuiHuEdit.App.ViewModels.Human
             for (int s = 0; s < Segments.Count; s++) Segments[s].RefreshNote();
         }
 
-        /// <summary>基础页动作块/特效号下方的说明（资源清单不可用时提示数值降级）。</summary>
+        /// <summary>基础页动作块/特效号/阶段特效下方的说明（资源清单不可用时提示数值降级）。</summary>
         public string ResourceSelectionHint { get { return _resourceSelectionHint; } }
 
         /// <summary>当前技能在 logic-skills.txt 里是否还有基础字段覆盖（会改变运行期有效值）。</summary>
@@ -710,6 +744,8 @@ namespace ShuiHuEdit.App.ViewModels.Human
                 if (def != null)
                 {
                     List<string> names = def.GetBaseFieldNames();
+                    if (def.Stage1Effect.HasValue) names.Add("fx2");
+                    if (def.Stage2Effect.HasValue) names.Add("fx3");
                     if (names.Count > 0)
                     {
                         var described = new List<string>();
