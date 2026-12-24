@@ -493,7 +493,7 @@ namespace ShuiHuEdit.App.Views.Human
         ///   <item>kind1（类别 0/5/6）：从施法者沿目标方向**直线**推进 1..环数 格；</item>
         ///   <item>kind2（类别 1）：沿目标方向与下一个方向**两路对称**推进 1..环数/2 格；</item>
         ///   <item>kind3（类别 2/3/4/7/8/9/11）：以目标格为中心、**半径 = 环数**的菱形环（含中心）；</item>
-        ///   <item>kind4（类别 10）：两点技，只铺目标格。</item>
+        ///   <item>kind4（类别 10）：实机为施法者→目标逐格链；当前预览仍按目标单格近似。</item>
         /// </list>
         /// 每格同时记「扩张步/环」，用于错帧铺开。
         /// </summary>
@@ -571,7 +571,7 @@ namespace ShuiHuEdit.App.Views.Human
             }
             else
             {
-                // 图案 4：两点技，暂按目标单格处理（[推断]，待核 0x404080/0x403A30）
+                // 图案 4：实机为施法者→目标逐格链（见技能字段表）；当前预览仍按目标单格近似
                 AddCell(_targetX, _targetY, 0);
             }
 

@@ -59,7 +59,7 @@ namespace ShuiHuEdit.App.ViewModels.Human
                 case 7: return "攻击；影响范围为菱形环；施放时有固定音效。";
                 case 8: return "气力回复；动作结束时自动触发，段表不参与结算；AI 自动选技不使用。";
                 case 9: return "体力回复；动作结束时自动触发，段表不参与结算；AI 自动选技不使用。";
-                case 10: return "特殊（偷取类）；范围规则的细节仍待确认。";
+                case 10: return "特殊（偷取类）；范围效果从施法者向目标逐格推进，到目标或路径上的首个合法目标为止。";
                 case 11: return "体力回复；由段表触发帧触发（需特效号非 0 且有非 0 倍率段），动作结束不自动触发；AI 自动选技不使用。";
                 default:
                     return "当前类别值 " + category.ToString(CultureInfo.InvariantCulture) +

@@ -110,7 +110,7 @@ namespace ShuiHuEdit.App.ViewModels.Human
                 delegate(ShHuman h, int c, int i, int v) { return h.SetSkillMinReach(c, i, v); }, "最小射程：可选目标的最小距离（格），通常为 1（不能选自己）；和射程一样只统计同行或同列。");
             Add(list, "范围半径", 0, 99,
                 delegate(ShHuman h, int c, int i) { return h.SkillRange(c, i); },
-                delegate(ShHuman h, int c, int i, int v) { return h.SetSkillRange(c, i, v); }, "范围半径：控制范围效果的扩张距离，数值越大范围越大；需要设置特效号才会生效，0 或 1 不产生范围格（单体技）。");
+                delegate(ShHuman h, int c, int i, int v) { return h.SetSkillRange(c, i, v); }, "范围半径：控制范围效果的扩张距离，数值越大范围越大；需要设置特效号才会生效，0 或 1 不产生范围格（单体技）；图案 4 的推进长度由施法者到目标的距离决定。");
             Add(list, "特效号/SE", 0, 999,
                 delegate(ShHuman h, int c, int i) { return h.SkillAoe(c, i); },
                 delegate(ShHuman h, int c, int i, int v) { return h.SetSkillAoe(c, i, v); }, "特效号：决定释放技能时播放的特效和音效；0 = 无特效（只播放人物动作）。");

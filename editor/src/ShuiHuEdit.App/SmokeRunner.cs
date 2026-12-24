@@ -623,7 +623,7 @@ namespace ShuiHuEdit.App
                                 if (currentCategory >= 0 && currentCategory <= 11)
                                 {
                                     int[] targetValues = { 8, 10, 3 };
-                                    string[] targetHints = { "气力回复", "待确认", "追加攻击阶段" };
+                                    string[] targetHints = { "气力回复", "逐格推进", "追加攻击阶段" };
                                     for (int k = 0; k < targetValues.Length; k++)
                                     {
                                         int targetIndex = -1;
