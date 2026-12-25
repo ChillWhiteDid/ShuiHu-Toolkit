@@ -2,16 +2,16 @@
   make-release.ps1 - 生成「开箱即用」便携包（zip + SHA256SUMS）
 
   做什么：
-    1) 定位 gcc（SHU_GCC -> PATH -> 仓库同级 tools\mingw）并构建 bin\ShuiHuDDraw.dll
-    2) 校验 DLL（存在 / 体积 / 导出 DllGetClassObject、DllCanUnloadNow）
+    1) 定位 gcc（SHU_GCC -> PATH -> 仓库同级 tools\mingw）并构建 bin\ShuiHuDDraw.dll + bin\shuihu-hook.dll
+    2) 校验 DLL（存在 / 体积 / 导出 DllGetClassObject、DllCanUnloadNow、ShuiHuHook_Init）
     2b) 构建编辑器（build\build-editor.bat）并校验 ShuiHuEdit.exe + ShuiHuEdit.Core.dll
-    3) 组装 dist\staging\ShuiHu-Win11-Layer-v<版本>\（中间层 + 编辑器 + 启动脚本 + 文档）
+    3) 组装 dist\staging\ShuiHu-Win11-Layer-v<版本>\（中间层 + 可选逻辑层 + 编辑器 + 启动脚本 + 文档）
     4) 压缩成 dist\ShuiHu-Win11-Layer-v<版本>.zip
-    5) 生成 dist\SHA256SUMS.txt（zip + DLL + 编辑器）
+    5) 生成 dist\SHA256SUMS.txt（zip + 中间层/逻辑层 DLL + 编辑器）
 
   用法：
-    powershell -NoProfile -ExecutionPolicy Bypass -File dist\make-release.ps1 -Version 1.0
-    powershell ... -File dist\make-release.ps1 -Version 1.0 -SkipBuild     # 用现有 DLL，不重新编译
+    powershell -NoProfile -ExecutionPolicy Bypass -File dist\make-release.ps1 -Version 1.1
+    powershell ... -File dist\make-release.ps1 -Version 1.1 -SkipBuild     # 用现有 DLL，不重新编译
 
   产物（均被 .gitignore 忽略）：
     dist\staging\<包名>\        组装目录
@@ -20,7 +20,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = '1.0',
+    [string]$Version = '1.1',
     [switch]$SkipBuild
 )
 
@@ -33,6 +33,7 @@ $pkg     = Join-Path $stagingRoot $pkgName
 $zipPath = Join-Path $distDir ("$pkgName.zip")
 $sumPath = Join-Path $distDir 'SHA256SUMS.txt'
 $dll     = Join-Path $root 'bin\ShuiHuDDraw.dll'
+$hook    = Join-Path $root 'bin\shuihu-hook.dll'
 
 function Fail([string]$msg) { Write-Host ("[FAIL] " + $msg); exit 1 }
 function Step([string]$msg) { Write-Host ("== " + $msg) }
@@ -64,6 +65,10 @@ if (-not $SkipBuild) {
     Step '构建中间层 (build\build-shim.bat)'
     & cmd /c "`"$(Join-Path $root 'build\build-shim.bat')`""
     if ($LASTEXITCODE -ne 0) { Fail "build-shim.bat 失败（exit $LASTEXITCODE）" }
+
+    Step '构建逻辑层 (build\build-hook.bat)'
+    & cmd /c "`"$(Join-Path $root 'build\build-hook.bat')`""
+    if ($LASTEXITCODE -ne 0) { Fail "build-hook.bat 失败（exit $LASTEXITCODE）" }
 
     Step '构建编辑器 (build\build-editor.bat)'
     & cmd /c "`"$(Join-Path $root 'build\build-editor.bat')`""
@@ -99,6 +104,22 @@ if (Test-Path -LiteralPath $objdump) {
 $dllHash = (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash
 Write-Host ("sha256 : $dllHash")
 
+# ---------------------------------------------------------------- 2a) 校验逻辑层
+Step '校验逻辑层 DLL'
+if (-not (Test-Path -LiteralPath $hook)) { Fail "逻辑层 DLL 不存在: $hook" }
+$hookInfo = Get-Item -LiteralPath $hook
+if ($hookInfo.Length -lt 100KB) { Fail ("逻辑层 DLL 体积异常: " + $hookInfo.Length + ' B') }
+Write-Host ("hook   : $($hookInfo.FullName)  $($hookInfo.Length) B")
+if (Test-Path -LiteralPath $objdump) {
+    $hookDump = (& $objdump -p $hook 2>&1 | Out-String)
+    if ($hookDump -notmatch 'ShuiHuHook_Init') { Fail '逻辑层 DLL 导出表缺少 ShuiHuHook_Init' }
+    Write-Host 'exports: ShuiHuHook_Init  OK'
+} else {
+    Write-Host 'WARN   : 没找到 objdump，跳过逻辑层导出表校验'
+}
+$hookHash = (Get-FileHash -LiteralPath $hook -Algorithm SHA256).Hash
+Write-Host ("hook sha256 : $hookHash")
+
 # ---------------------------------------------------------------- 2b) 校验编辑器产物
 Step '校验编辑器产物'
 $editorOut = Join-Path $root 'editor\src\ShuiHuEdit.App\bin\Release\net48'
@@ -127,6 +148,7 @@ foreach ($d in @('bin', 'game', 'doc', 'editor')) { New-Item -ItemType Directory
 # (源路径, 包内相对路径)
 $files = @(
     @{ src = 'bin\ShuiHuDDraw.dll';        dst = 'bin\ShuiHuDDraw.dll' },
+    @{ src = 'bin\shuihu-hook.dll';        dst = 'bin\shuihu-hook.dll' },
     @{ src = 'bin\shim.ini';               dst = 'bin\shim.ini' },
     @{ src = 'tools\install.ps1';          dst = 'install.ps1' },
     @{ src = 'tools\uninstall.ps1';        dst = 'uninstall.ps1' },
@@ -144,7 +166,12 @@ $files = @(
     @{ src = 'editor\src\ShuiHuEdit.App\bin\Release\net48\ShuiHuEdit.Core.dll'; dst = 'editor\ShuiHuEdit.Core.dll' },
     @{ src = 'tools\start-editor.ps1';     dst = 'start-editor.ps1' },
     @{ src = 'dist\wrap\start-editor.bat'; dst = 'start-editor.bat' },
-    @{ src = 'doc\editor\使用说明.md';     dst = 'doc\编辑器使用说明.md' }
+    @{ src = 'doc\editor\使用说明.md';     dst = 'doc\编辑器使用说明.md' },
+    @{ src = 'doc\shim\逻辑层调试接口.md'; dst = 'doc\逻辑层调试接口.md' },
+    @{ src = 'doc\shim\逻辑层关卡包格式.md'; dst = 'doc\逻辑层关卡包格式.md' },
+    @{ src = 'doc\shim\逻辑层技能覆盖格式.md'; dst = 'doc\逻辑层技能覆盖格式.md' },
+    @{ src = 'doc\shim\逻辑层资源格式.md'; dst = 'doc\逻辑层资源格式.md' },
+    @{ src = 'doc\shim\扩展特效包格式.md'; dst = 'doc\扩展特效包格式.md' }
 )
 foreach ($f in $files) {
     $src = Join-Path $root $f.src
@@ -187,6 +214,8 @@ $info = @(
     ("gcc    : " + $gccVer),
     ("dll    : bin\ShuiHuDDraw.dll  $($dllInfo.Length) B"),
     ("sha256 : " + $dllHash),
+    ("hook   : bin\shuihu-hook.dll  $($hookInfo.Length) B"),
+    ("hook sha256 : " + $hookHash),
     ("editor : editor\ShuiHuEdit.exe  $($editorExeInfo.Length) B  sha256 " + $editorExeHash),
     ("editor : editor\ShuiHuEdit.Core.dll  $($editorCoreInfo.Length) B  sha256 " + $editorCoreHash)
 )
@@ -216,6 +245,7 @@ $zipHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash
 $lines = @(
     ("$zipHash  $pkgName.zip"),
     ("$dllHash  bin/ShuiHuDDraw.dll"),
+    ("$hookHash  bin/shuihu-hook.dll"),
     ("$editorExeHash  editor/ShuiHuEdit.exe"),
     ("$editorCoreHash  editor/ShuiHuEdit.Core.dll")
 )

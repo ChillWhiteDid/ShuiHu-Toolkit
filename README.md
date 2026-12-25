@@ -4,7 +4,7 @@
 
 **原理**：游戏在 Win11 上跑不起来的根因不是分辨率，而是 **8bpp 位深设不了**（`IDirectDraw2::SetDisplayMode(640,480,8)` 返回 `0x80004001 DDERR_UNSUPPORTED`，游戏回退分支不建主表面，约 3–4 秒后首帧绘制空指针崩溃）。中间层在 COM 层接管 `CoCreateInstance(CLSID_DirectDraw, IID_IDirectDraw2)`，假装 8bpp 设置成功，把 640×480 索引缓冲 + 调色板自己转成 32bpp 画到窗口上。
 
-**直接使用（推荐，无需编译）**：到 [Releases](https://github.com/ChillWhiteDid/ShuiHu-Toolkit/releases) 下载 `ShuiHu-Win11-Layer-vX.Y.zip` 便携包（含预编译 DLL）：解压 → 把原版游戏放进 `game\` → 双击 **`start-game.bat`**（会自动临时注册中间层，游戏退出后自动清理）。详见 [`doc/shim/使用说明.md`](doc/shim/使用说明.md)。
+**直接使用（推荐，无需编译）**：到 [Releases](https://github.com/ChillWhiteDid/ShuiHu-Toolkit/releases) 下载 `ShuiHu-Win11-Layer-vX.Y.zip` 便携包（含预编译中间层/可选逻辑层 DLL、编辑器与逻辑层文档）：解压 → 把原版游戏放进 `game\` → 双击 **`start-game.bat`**（会自动临时注册中间层，游戏退出后自动清理）。详见 [`doc/shim/使用说明.md`](doc/shim/使用说明.md)。
 
 **仓库不含**（由 `.gitignore` 忽略，需自备）：原版游戏本体、音乐/CD 镜像、编译产物、运行日志、帧导出、临时目录、发布产物。**也不要提交本机用户目录绝对路径、系统用户名或截图中的本机路径**——详见文末「隐私与提交约束」。
 
@@ -34,7 +34,7 @@
 
 ## 方式 A｜懒人包：到 Release 下载，按包内说明运行（玩家推荐）
 
-1. 打开 **[Releases](https://github.com/ChillWhiteDid/ShuiHu-Toolkit/releases)** 页面，下载最新的 `ShuiHu-Win11-Layer-vX.Y.zip`（包内含预编译好的中间层 DLL 与编辑器，**不需要编译器，也不需要管理员**）。
+1. 打开 **[Releases](https://github.com/ChillWhiteDid/ShuiHu-Toolkit/releases)** 页面，下载最新的 `ShuiHu-Win11-Layer-vX.Y.zip`（包内含预编译好的中间层/可选逻辑层 DLL、编辑器与逻辑层文档，**不需要编译器，也不需要管理员**）。
 2. 解压到任意目录（路径尽量短、避免中文与空格）；把原版游戏目录整体放进解压目录的 `game\`（音乐 / 光盘镜像按包内说明放置）。
 3. 双击 **`start-game.bat`** 跑游戏；改存档 / 改数据双击 **`start-editor.bat`**。
 
@@ -287,7 +287,7 @@ ShuiHu-Toolkit\
 │     ├─ evidence\                 证据样本（9 个存档探针 + 截图，含 SHA-256 清单）
 │     └─ archive_reference\        历史参考脚本 / 旧 UI 草图（只读、不进构建链）
 ├─ dist\                           打包与发布（产物被 .gitignore 忽略）
-│  ├─ make-release.ps1             生成便携包 zip + SHA256SUMS（中间层 + 编辑器）
+│  ├─ make-release.ps1             生成便携包 zip + SHA256SUMS（中间层/逻辑层 + 编辑器 + 文档）
 │  ├─ RELEASE_NOTES_v*.md          Release 说明
 │  ├─ RELEASE_NOTES_TEMPLATE.md    Release 说明模板
 │  └─ wrap\                        便携包用的双击入口
