@@ -10,8 +10,8 @@
     5) 生成 dist\SHA256SUMS.txt（zip + 中间层/逻辑层 DLL + 编辑器）
 
   用法：
-    powershell -NoProfile -ExecutionPolicy Bypass -File dist\make-release.ps1 -Version 1.1
-    powershell ... -File dist\make-release.ps1 -Version 1.1 -SkipBuild     # 用现有 DLL，不重新编译
+    powershell -NoProfile -ExecutionPolicy Bypass -File dist\make-release.ps1 -Version 1.0
+    powershell ... -File dist\make-release.ps1 -Version 1.0 -SkipBuild     # 用现有 DLL，不重新编译
 
   产物（均被 .gitignore 忽略）：
     dist\staging\<包名>\        组装目录
@@ -20,7 +20,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = '1.1',
+    [string]$Version = '1.0',
     [switch]$SkipBuild
 )
 
